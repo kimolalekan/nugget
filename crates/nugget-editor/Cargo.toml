@@ -1,0 +1,23 @@
+[package]
+name = "nugget-editor"
+description = "Nugget's GPUI rich-text editor. Exposes the ChapterEditor entity."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+nugget-doc.workspace = true
+nugget-platform.workspace = true
+gpui-kit.workspace = true
+unicode-segmentation.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+nugget-platform = { workspace = true }
+proptest.workspace = true
+insta.workspace = true
+
+[lints]
+workspace = true

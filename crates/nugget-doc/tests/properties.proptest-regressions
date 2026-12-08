@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 83d5f6cbfdb2cc8dc4774e14f4d992ae18b2cbde26b70d8fa6db328d866c647c # shrinks to ops = [Insert { at: 0, text: "\né" }, Mark { at: 1008450791963302565, len: 2, key: 1 }, Insert { at: 285930396894410332, text: "aa\n\n" }, Insert { at: 11331250998546144, text: "\n " }, Insert { at: 6257664043049856527, text: "aaa\néa" }, Insert { at: 575795287047768895, text: "aa" }, Insert { at: 163938081160527638, text: "\n" }, Delete { at: 9196370582930529720, len: 2 }, Delete { at: 4997036976009246011, len: 4 }, Delete { at: 3448038716237462746, len: 1 }, Mark { at: 9057220378559280637, len: 5, key: 1 }, Delete { at: 10559958853354635175, len: 3 }]

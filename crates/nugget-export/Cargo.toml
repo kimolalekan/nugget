@@ -1,0 +1,33 @@
+[package]
+name = "nugget-export"
+description = "PDF (Typst), EPUB, DOCX and Markdown export, file import, plus cover and spine layout."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+nugget-doc.workspace = true
+nugget-core.workspace = true
+typst.workspace = true
+typst-pdf.workspace = true
+typst-layout.workspace = true
+typst-svg.workspace = true
+typst-kit.workspace = true
+epub-builder.workspace = true
+docx-rs.workspace = true
+resvg.workspace = true
+image.workspace = true
+xmp-writer.workspace = true
+pulldown-cmark.workspace = true
+roxmltree.workspace = true
+zip.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+
+[lints]
+workspace = true

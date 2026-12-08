@@ -1,0 +1,34 @@
+id = "fiction"
+name = "Fiction"
+description = "Novels and stories, with scenes, characters and a timeline that stay consistent."
+hierarchy = ["act", "chapter", "scene"]
+blocks = ["paragraph", "heading1", "heading2", "quote", "epigraph", "scene_break"]
+panels = ["binder", "codex", "timeline", "assistant"]
+default_target_words = 80000
+scene_fields = ["pov", "place", "time", "goal"]
+
+[input_rules]
+block_prefixes = true
+smart_quotes = true
+smart_dashes = true
+
+[assistant]
+prompt_set = "fiction"
+rewrites_enabled = true
+actions = ["tighten", "dialogue", "ask_questions", "continuity", "pacing"]
+
+[export]
+trim = "5.5x8.5"
+notes = "none"
+include_bibliography = false
+chapter_opening = "modern"
+
+[matter]
+front = ["dedication"]
+back = ["acknowledgements", "about_author"]
+generated = ["title_page", "copyright"]
+
+[[starter]]
+kind = "act"
+title = "Act I"
+children = [{ kind = "chapter", title = "Chapter 1", children = [{ kind = "scene", title = "Scene 1" }] }]

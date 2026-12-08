@@ -1,0 +1,7 @@
+/target
+/dist
+*.nugget/
+.DS_Store
+
+# Generated cover previews from the cover_shots example
+docs/cover-shots/

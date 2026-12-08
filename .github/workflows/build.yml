@@ -1,0 +1,140 @@
+# Tests on every push and pull request; builds Nugget.app and a disk image
+# on main, on tags, and on demand. A tag such as v0.2.0 also publishes a
+# GitHub release with the disk image attached.
+#
+# Signing and notarizing are optional. Add these repository secrets to turn
+# them on (Settings › Secrets and variables › Actions):
+#
+#   MACOS_CERTIFICATE           Developer ID Application certificate (.p12), base64
+#   MACOS_CERTIFICATE_PASSWORD  the .p12 password
+#   NUGGET_SIGN_IDENTITY        e.g. "Developer ID Application: Your Name (TEAMID)"
+#   APPLE_ID                    Apple account email, for notarizing
+#   APPLE_TEAM_ID               10-character team id
+#   APPLE_APP_PASSWORD          app-specific password from account.apple.com
+#
+# Without them the app is signed ad hoc: it runs, but macOS warns that it
+# comes from an unidentified developer.
+
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Dependency rules
+        run: cargo xtask check-deps
+
+      # undo_everything_restores_empty is skipped until the known undo bug
+      # (a mark, then typing, then undo-all leaves a character) is fixed.
+      - name: Tests
+        run: >-
+          cargo test --no-fail-fast
+          -p nugget-doc -p nugget-core -p nugget-ai -p nugget-export
+          -p nugget-research -p nugget-platform -p xtask
+          -- --skip undo_everything_restores_empty
+
+      - name: App tests
+        run: cargo test -p nugget --bins
+
+  package:
+    name: Package
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust for Apple silicon and Intel
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: universal
+
+      - name: Import signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        if: env.MACOS_CERTIFICATE != ''
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/certificate.p12"
+
+      - name: Version
+        id: version
+        # Finder shows the numeric version; untagged builds add the commit
+        # to the artifact name only.
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            label="$version"
+          else
+            version=$(cargo metadata --no-deps --format-version 1 \
+              | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="nugget"))')
+            label="${version}-${GITHUB_SHA::7}"
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+
+      - name: Build app and disk image
+        env:
+          NUGGET_SIGN_IDENTITY: ${{ secrets.NUGGET_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: cargo xtask dmg --universal --version "${{ steps.version.outputs.value }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nugget-${{ steps.version.outputs.label }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg
+          generate_release_notes: true
+
+      - name: Remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true

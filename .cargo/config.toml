@@ -1,0 +1,6 @@
+[alias]
+xtask = "run --package xtask --"
+# `cargo bundle` builds dist/Nugget.app; `cargo dmg` builds the disk image too.
+# Add --universal for Apple silicon and Intel in one app.
+bundle = "run --package xtask -- bundle"
+dmg = "run --package xtask -- dmg"

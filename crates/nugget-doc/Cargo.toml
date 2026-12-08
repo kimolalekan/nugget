@@ -1,0 +1,28 @@
+[package]
+name = "nugget-doc"
+description = "Nugget's document model on Loro: blocks, marks, atoms, transactions. No GPUI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+loro.workspace = true
+unicode-segmentation.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+pulldown-cmark.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+insta.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "edits"
+harness = false
+
+[lints]
+workspace = true

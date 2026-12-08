@@ -1,0 +1,4 @@
+[toolchain]
+# GPUI tracks recent stable Rust; 1.95 is the oldest that builds this tree.
+channel = "stable"
+components = ["rustfmt", "clippy"]

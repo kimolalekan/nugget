@@ -1,0 +1,30 @@
+[package]
+name = "nugget-platform"
+description = "Platform services behind traits: spellcheck and Keychain. macOS via objc2, fakes for tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+fakes = []          # in-memory spellchecker / secret store for headless tests
+
+[dependencies]
+thiserror.workspace = true
+keyring.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+
+# objc2 types need unsafe at the edges, so this crate overrides the workspace's
+# unsafe_code = "deny".
+[lints.rust]
+unsafe_code = "allow"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"

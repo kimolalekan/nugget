@@ -1,0 +1,16 @@
+[package]
+name = "nugget-audio"
+description = "Playback, recording and audio file probing for read aloud and author narration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rodio = { version = "0.23", default-features = false, features = ["playback", "recording", "mp3", "mp4", "wav"] }
+hound = "3.5"
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

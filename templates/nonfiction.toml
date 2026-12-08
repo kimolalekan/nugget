@@ -1,0 +1,33 @@
+id = "nonfiction"
+name = "Non-fiction"
+description = "Argument-driven books, guides and essays, built around research and sources."
+hierarchy = ["part", "chapter", "section"]
+blocks = ["paragraph", "heading1", "heading2", "heading3", "quote", "epigraph", "bullet", "ordered", "task", "task_done", "scene_break"]
+panels = ["binder", "research", "questions", "assistant"]
+default_target_words = 60000
+
+[input_rules]
+block_prefixes = true
+smart_quotes = true
+smart_dashes = true
+
+[assistant]
+prompt_set = "nonfiction"
+rewrites_enabled = true
+actions = ["tighten", "clarify", "expand", "ask_questions", "cite", "check_argument"]
+
+[export]
+trim = "6x9"
+notes = "endnotes"
+include_bibliography = true
+chapter_opening = "classic"
+
+[matter]
+front = ["introduction"]
+back = ["conclusion", "acknowledgements", "about_author"]
+generated = ["title_page", "copyright", "contents"]
+
+[[starter]]
+kind = "part"
+title = "Part One"
+children = [{ kind = "chapter", title = "Chapter 1" }]

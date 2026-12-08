@@ -1,0 +1,28 @@
+[package]
+name = "nugget-ai"
+description = "Text and image providers (Anthropic, OpenAI-compatible), routing and prompts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+nugget-doc.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+futures.workspace = true
+eventsource-stream.workspace = true
+base64.workspace = true
+toml.workspace = true
+flume.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+insta.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024.0 1024.0" width="1024" height="1024" role="img" aria-label="Nugget app icon">
+<title>Nugget app icon</title>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#22201C"/>
+  <g transform="translate(252.0 252.0) scale(5.2)">
+    <polygon points="52,46 30,12 68,10" fill="#F6D27E" stroke="#F6D27E" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 68,10 90,40" fill="#EBB64A" stroke="#EBB64A" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 90,40 78,82" fill="#D49A2A" stroke="#D49A2A" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 78,82 36,90" fill="#B07A1C" stroke="#B07A1C" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 36,90 10,56" fill="#C38A22" stroke="#C38A22" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 10,56 30,12" fill="#E3A93A" stroke="#E3A93A" stroke-width="0.6" stroke-linejoin="round"/>
+  </g>
+</svg>

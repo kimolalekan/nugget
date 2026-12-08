@@ -1,0 +1,44 @@
+id = "screenplay"
+name = "Screenplay"
+description = "Films, shorts and TV episodes, formatted to industry standard as you type."
+hierarchy = ["act", "scene"]
+blocks = ["scene_heading", "action", "character", "parenthetical", "dialogue", "transition", "shot"]
+panels = ["binder", "codex", "assistant"]
+# Pages, not words. Set per format when the script is created.
+default_target_words = 110
+default_block = "scene_heading"
+scene_fields = ["place", "time", "goal"]
+
+[input_rules]
+block_prefixes = false
+smart_quotes = true
+smart_dashes = false
+
+[assistant]
+prompt_set = "fiction"
+rewrites_enabled = true
+actions = ["dialogue", "ask_questions", "continuity", "pacing"]
+
+[export]
+trim = "8.5x11"
+notes = "none"
+include_bibliography = false
+chapter_opening = "minimal"
+
+[matter]
+generated = ["title_page"]
+
+# The starter depends on the format (feature, short, TV); see
+# `screenplay_starter`. This one is the feature film.
+[[starter]]
+kind = "act"
+title = "Act One"
+children = [{ kind = "scene", title = "Scene 1" }]
+
+[[starter]]
+kind = "act"
+title = "Act Two"
+
+[[starter]]
+kind = "act"
+title = "Act Three"

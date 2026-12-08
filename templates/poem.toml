@@ -1,0 +1,36 @@
+id = "poem"
+name = "Poem"
+description = "Poetry collections where every space and line break stays exactly as you wrote it."
+hierarchy = ["collection", "section", "poem"]
+blocks = ["poem", "heading2", "epigraph"]
+panels = ["binder", "reading_notes"]
+default_target_words = 0
+default_block = "poem"
+
+[input_rules]
+block_prefixes = false
+smart_quotes = false
+smart_dashes = false
+
+[assistant]
+prompt_set = "poem"
+rewrites_enabled = false
+actions = ["meter", "sound", "ask_questions", "sequence"]
+
+[export]
+trim = "5.5x8.5"
+notes = "none"
+include_bibliography = false
+chapter_opening = "minimal"
+one_poem_per_page = true
+index_of_first_lines = true
+
+[matter]
+front = ["dedication"]
+back = ["acknowledgements", "about_author"]
+generated = ["title_page", "copyright", "contents"]
+
+[[starter]]
+kind = "section"
+title = "I."
+children = [{ kind = "poem", title = "Untitled" }]

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512.0 512.0" width="512" height="512" role="img" aria-label="Nugget">
+<title>Nugget</title>
+  <g transform="translate(-24.0 -24.0) scale(5.6)">
+    <polygon points="52,46 30,12 68,10" fill="#F2C462" stroke="#F2C462" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 68,10 90,40" fill="#E3A93A" stroke="#E3A93A" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 90,40 78,82" fill="#C08A1E" stroke="#C08A1E" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 78,82 36,90" fill="#9E6B16" stroke="#9E6B16" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 36,90 10,56" fill="#B47D1C" stroke="#B47D1C" stroke-width="0.6" stroke-linejoin="round"/>
+    <polygon points="52,46 10,56 30,12" fill="#D99B2E" stroke="#D99B2E" stroke-width="0.6" stroke-linejoin="round"/>
+  </g>
+</svg>

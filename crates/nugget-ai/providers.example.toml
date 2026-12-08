@@ -1,0 +1,69 @@
+# Nugget AI providers. The model IDs below are recent defaults; swap in
+# another ID any time. API keys are stored in the macOS Keychain under
+# `key_name`, never in this file.
+
+[providers.claude]
+kind = "anthropic"
+name = "Claude"
+model = "claude-sonnet-5-5"
+key_name = "anthropic"
+
+[providers.openai]
+kind = "open_ai_compatible"
+name = "OpenAI"
+model = "gpt-6.2-sol"
+key_name = "openai"
+
+[providers.deepseek]
+kind = "open_ai_compatible"
+name = "DeepSeek"
+model = "deepseek-v4-pro"
+base_url = "https://api.deepseek.com/v1"
+key_name = "deepseek"
+# Hosted in China: keep unpublished manuscripts off it unless you choose otherwise.
+allow_full_manuscript = false
+
+[providers.gemini]
+kind = "open_ai_compatible"
+name = "Gemini"
+model = "gemini-4-carbon"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+key_name = "gemini"
+
+[providers.mistral]
+kind = "open_ai_compatible"
+name = "Mistral"
+model = "mistral-large-4-0"
+base_url = "https://api.mistral.ai/v1"
+key_name = "mistral"
+
+[providers.openai_images]
+kind = "open_ai_images"
+name = "OpenAI Images"
+model = "gpt-image-2.6-sunburst"
+key_name = "openai"
+
+[providers.flux]
+kind = "open_ai_images"
+name = "FLUX"
+model = "flux-3.1-image"
+base_url = "https://api.bfl.ai/v1"
+key_name = "flux"
+allow_full_manuscript = false
+
+[providers.elevenlabs]
+kind = "eleven_labs"
+name = "ElevenLabs"
+model = "eleven_v4"
+base_url = "https://api.elevenlabs.io/v1"
+key_name = "elevenlabs"
+# Voice generation sends the manuscript text you ask it to read aloud.
+allow_full_manuscript = false
+
+[providers.gemini_voice]
+kind = "gemini_voice"
+name = "Gemini Voice"
+model = "gemini-3.8-flash-tts"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+key_name = "gemini"
+allow_full_manuscript = false

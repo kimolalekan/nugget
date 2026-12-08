@@ -1,0 +1,14 @@
+[package]
+name = "xtask"
+description = "cargo xtask: dependency-rule checks, macOS app bundle, disk image and icon."
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+# Renders the app icon SVG into the .icns file.
+resvg.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,47 @@
+id = "audio_video"
+name = "Audio & video"
+description = "Podcasts, voiceovers and video scripts, timed as you write."
+hierarchy = ["segment", "line"]
+# Speaker (character), line (dialogue), delivery (parenthetical),
+# cue or picture (action), scene (audio drama) and music or transition.
+blocks = ["character", "dialogue", "parenthetical", "action", "scene_heading", "transition"]
+panels = ["binder", "assistant"]
+# Minutes, not words. Set per format when the script is created.
+default_target_words = 10
+default_block = "character"
+
+[labels]
+section = "segment"
+
+[input_rules]
+block_prefixes = false
+smart_quotes = true
+smart_dashes = false
+
+[assistant]
+prompt_set = "fiction"
+rewrites_enabled = true
+actions = ["tighten", "dialogue", "pacing"]
+
+[export]
+trim = "8.5x11"
+notes = "none"
+include_bibliography = false
+chapter_opening = "minimal"
+
+[matter]
+generated = ["title_page"]
+
+# The starter depends on the format (podcast, video, audio drama); see
+# `format_starter`. This one is the podcast.
+[[starter]]
+kind = "section"
+title = "Intro"
+
+[[starter]]
+kind = "section"
+title = "Segment 1"
+
+[[starter]]
+kind = "section"
+title = "Outro"
