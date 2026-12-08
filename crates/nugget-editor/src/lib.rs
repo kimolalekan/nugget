@@ -23,7 +23,7 @@ pub use editor::{ChapterEditor, EditorEvent, PageNumbers, ReferenceKind};
 pub use element::{Decoration, DecorationKind, DocumentElement};
 pub use input_rules::InputRules;
 pub use style::{BlockMetrics, EditorStyle, EditorTheme};
-pub use toolbar::{EditorToolbar, EditorToolbarEvent, InsertKind};
+pub use toolbar::{EditorToolbar, EditorToolbarEvent, InsertKind, ScriptElement};
 
 /// Registers the editor's key bindings. Call once after `gpui_kit::init`.
 pub fn init(cx: &mut gpui::App) {

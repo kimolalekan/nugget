@@ -7,9 +7,11 @@
 //! menus use that book's words (New poem, Timeline, Read aloud…).
 
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction};
+use nugget_doc::BlockKind;
+use nugget_editor::ScriptElement;
 use nugget_editor::actions as ed;
 
-use crate::app::{GoToPage as GoToPageState, NuggetApp};
+use crate::app::{GoToPage as GoToPageState, InsertPicker, NuggetApp};
 use crate::routes::{CenterTab, Route, SettingsSection};
 use crate::{
     AiActions, ExportAll, NewBook, NewSection, OpenKeys, OpenProject, Quit, Save, TakeSnapshot,
@@ -40,6 +42,7 @@ gpui_kit::actions!(
         ReadAloudSettings,
         AddMatter,
         ImportFile,
+        InsertCodexEntry,
         ViewTab1,
         ViewTab2,
         ViewTab3,
@@ -66,6 +69,100 @@ fn view_tab(index: usize) -> Option<Box<dyn gpui::Action>> {
 /// Which tab a `ViewTab` action opens for the given template.
 pub(crate) fn tab_for(template: &str, index: usize) -> Option<CenterTab> {
     CenterTab::for_template(template).get(index).copied()
+}
+
+const SCREENPLAY_ELEMENTS: [ScriptElement; 7] = [
+    ScriptElement {
+        kind: BlockKind::SceneHeading,
+        label: "Scene heading",
+        shortcut: "⌘1",
+    },
+    ScriptElement {
+        kind: BlockKind::Action,
+        label: "Action",
+        shortcut: "⌘2",
+    },
+    ScriptElement {
+        kind: BlockKind::Character,
+        label: "Character",
+        shortcut: "⌘3",
+    },
+    ScriptElement {
+        kind: BlockKind::Parenthetical,
+        label: "Parenthetical",
+        shortcut: "⌘4",
+    },
+    ScriptElement {
+        kind: BlockKind::Dialogue,
+        label: "Dialogue",
+        shortcut: "⌘5",
+    },
+    ScriptElement {
+        kind: BlockKind::Transition,
+        label: "Transition",
+        shortcut: "⌘6",
+    },
+    ScriptElement {
+        kind: BlockKind::Shot,
+        label: "Shot",
+        shortcut: "⌘7",
+    },
+];
+
+const AUDIO_VIDEO_ELEMENTS: [ScriptElement; 6] = [
+    ScriptElement {
+        kind: BlockKind::Character,
+        label: "Speaker",
+        shortcut: "⌘3",
+    },
+    ScriptElement {
+        kind: BlockKind::Dialogue,
+        label: "Line",
+        shortcut: "⌘5",
+    },
+    ScriptElement {
+        kind: BlockKind::Parenthetical,
+        label: "Delivery",
+        shortcut: "⌘4",
+    },
+    ScriptElement {
+        kind: BlockKind::Action,
+        label: "Cue",
+        shortcut: "⌘2",
+    },
+    ScriptElement {
+        kind: BlockKind::SceneHeading,
+        label: "Scene heading",
+        shortcut: "⌘1",
+    },
+    ScriptElement {
+        kind: BlockKind::Transition,
+        label: "Transition",
+        shortcut: "⌘6",
+    },
+];
+
+/// The elements a script template offers, in picker and menu order.
+pub(crate) fn script_elements(template: &str) -> &'static [ScriptElement] {
+    if template == nugget_core::AUDIO_VIDEO {
+        &AUDIO_VIDEO_ELEMENTS
+    } else {
+        &SCREENPLAY_ELEMENTS
+    }
+}
+
+fn element_action(kind: BlockKind) -> Option<Box<dyn gpui::Action>> {
+    let action: Box<dyn gpui::Action> = match kind {
+        BlockKind::SceneHeading => Box::new(ed::ElementSceneHeading),
+        BlockKind::Action => Box::new(ed::ElementAction),
+        BlockKind::Character => Box::new(ed::ElementCharacter),
+        BlockKind::Parenthetical => Box::new(ed::ElementParenthetical),
+        BlockKind::Dialogue => Box::new(ed::ElementDialogue),
+        BlockKind::Transition => Box::new(ed::ElementTransition),
+        BlockKind::Shot => Box::new(ed::ElementShot),
+        _ => return None,
+    };
+    Some(action)
 }
 
 /// Words that change with the template.
@@ -141,7 +238,66 @@ pub fn build(template: Option<&str>) -> Vec<Menu> {
         book_items.push(MenuItem::action("Cover studio…", OpenCover));
     }
 
-    vec![
+    let element_menu =
+        if let Some(template) = template.filter(|template| nugget_core::is_script(template)) {
+            let mut items: Vec<MenuItem> = script_elements(template)
+                .iter()
+                .filter_map(|element| {
+                    element_action(element.kind).map(|action| MenuItem::Action {
+                        name: element.label.into(),
+                        action,
+                        os_action: None,
+                        checked: false,
+                        disabled: false,
+                    })
+                })
+                .collect();
+            items.extend([
+                MenuItem::separator(),
+                MenuItem::action("Bold", ed::ToggleBold),
+                MenuItem::action("Italic", ed::ToggleItalic),
+                MenuItem::action("Underline", ed::ToggleUnderline),
+            ]);
+            Menu::new("Element").items(items)
+        } else {
+            Menu::new("Format").items([
+                MenuItem::submenu(Menu::new("Paragraph style").items([
+                    MenuItem::action("Body", ed::Paragraph),
+                    MenuItem::action("Heading 1", ed::Heading1),
+                    MenuItem::action("Heading 2", ed::Heading2),
+                    MenuItem::action("Heading 3", ed::Heading3),
+                    MenuItem::action("Quote", ed::Quote),
+                    MenuItem::action("Poem lines", ed::PoemLines),
+                ])),
+                MenuItem::separator(),
+                MenuItem::action("Bold", ed::ToggleBold),
+                MenuItem::action("Italic", ed::ToggleItalic),
+                MenuItem::action("Underline", ed::ToggleUnderline),
+                MenuItem::action("Strikethrough", ed::ToggleStrike),
+                MenuItem::separator(),
+                MenuItem::submenu(Menu::new("List").items([
+                    MenuItem::action("Bulleted", ed::BulletList),
+                    MenuItem::action("Numbered", ed::OrderedList),
+                    MenuItem::action("Checklist", ed::TaskList),
+                ])),
+                MenuItem::action("Link…", ed::SetLink),
+            ])
+        };
+
+    let insert_menu = match template {
+        Some("screenplay") => {
+            Some(Menu::new("Insert").items([MenuItem::action("Codex entry…", InsertCodexEntry)]))
+        }
+        Some(template) if nugget_core::is_script(template) => None,
+        _ => Some(Menu::new("Insert").items([
+            MenuItem::action("Table", ed::InsertTable),
+            MenuItem::action("Diagram or image…", ed::InsertDiagram),
+            MenuItem::action("Scene break", ed::InsertSceneBreak),
+            MenuItem::action("Divider", ed::InsertHorizontalRule),
+        ])),
+    };
+
+    let mut menus = vec![
         Menu::new("Nugget").items([
             MenuItem::action("Settings…", OpenKeys),
             MenuItem::separator(),
@@ -174,50 +330,12 @@ pub fn build(template: Option<&str>) -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Go to page…", GoToPage),
         ]),
-        if template.is_some_and(nugget_core::is_script) {
-            Menu::new("Element").items([
-                MenuItem::action("Scene heading", ed::ElementSceneHeading),
-                MenuItem::action("Action", ed::ElementAction),
-                MenuItem::action("Character", ed::ElementCharacter),
-                MenuItem::action("Parenthetical", ed::ElementParenthetical),
-                MenuItem::action("Dialogue", ed::ElementDialogue),
-                MenuItem::action("Transition", ed::ElementTransition),
-                MenuItem::action("Shot", ed::ElementShot),
-                MenuItem::separator(),
-                MenuItem::action("Bold", ed::ToggleBold),
-                MenuItem::action("Italic", ed::ToggleItalic),
-                MenuItem::action("Underline", ed::ToggleUnderline),
-            ])
-        } else {
-            Menu::new("Format").items([
-                MenuItem::submenu(Menu::new("Paragraph style").items([
-                    MenuItem::action("Body", ed::Paragraph),
-                    MenuItem::action("Heading 1", ed::Heading1),
-                    MenuItem::action("Heading 2", ed::Heading2),
-                    MenuItem::action("Heading 3", ed::Heading3),
-                    MenuItem::action("Quote", ed::Quote),
-                    MenuItem::action("Poem lines", ed::PoemLines),
-                ])),
-                MenuItem::separator(),
-                MenuItem::action("Bold", ed::ToggleBold),
-                MenuItem::action("Italic", ed::ToggleItalic),
-                MenuItem::action("Underline", ed::ToggleUnderline),
-                MenuItem::action("Strikethrough", ed::ToggleStrike),
-                MenuItem::separator(),
-                MenuItem::submenu(Menu::new("List").items([
-                    MenuItem::action("Bulleted", ed::BulletList),
-                    MenuItem::action("Numbered", ed::OrderedList),
-                    MenuItem::action("Checklist", ed::TaskList),
-                ])),
-                MenuItem::action("Link…", ed::SetLink),
-            ])
-        },
-        Menu::new("Insert").items([
-            MenuItem::action("Table", ed::InsertTable),
-            MenuItem::action("Diagram or image…", ed::InsertDiagram),
-            MenuItem::action("Scene break", ed::InsertSceneBreak),
-            MenuItem::action("Divider", ed::InsertHorizontalRule),
-        ]),
+        element_menu,
+    ];
+    if let Some(insert_menu) = insert_menu {
+        menus.push(insert_menu);
+    }
+    menus.extend([
         Menu::new("View").items(view_items),
         Menu::new("Book").items(book_items),
         Menu::new("Tools").items([
@@ -235,7 +353,8 @@ pub fn build(template: Option<&str>) -> Vec<Menu> {
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
         ]),
-    ]
+    ]);
+    menus
 }
 
 /// Shortcuts for the new menu actions. Chosen around the editor's own
@@ -357,6 +476,32 @@ pub fn listeners(root: gpui::Div, cx: &mut gpui::Context<NuggetApp>) -> gpui::Di
         .on_action(cx.listener(|app, _: &ImportFile, window, cx| {
             app.import_file_dialog(window, cx);
         }))
+        .on_action(cx.listener(|app, _: &InsertCodexEntry, window, cx| {
+            if app.route != Route::Project
+                || app
+                    .project
+                    .as_ref()
+                    .is_none_or(|project| project.template.id != "screenplay")
+            {
+                return;
+            }
+            let range = app.editor.read(cx).selected_range();
+            let at = gpui::point(
+                window.bounds().size.width / 2. - gpui::px(160.),
+                gpui::px(120.),
+            );
+            app.insert_picker = Some(InsertPicker {
+                kind: nugget_editor::InsertKind::Codex,
+                at,
+                range,
+            });
+            app.insert_picker_search
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            let handle = app.insert_picker_search.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            app.selection_menu = None;
+            cx.notify();
+        }))
         .on_action(cx.listener(|app, _: &AddMatter, _, cx| {
             if app.route == Route::Project && app.project.is_some() {
                 app.matter_picker_open = true;
@@ -426,6 +571,98 @@ mod tests {
                 matches!(item, MenuItem::Action { name, .. } if name == "Read aloud")
             }));
         }
+    }
+
+    fn action_names(menu: &Menu) -> Vec<String> {
+        menu.items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { name, .. } => Some(name.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn audio_video_uses_plain_element_names_without_shot_or_insert() {
+        let elements = script_elements(nugget_core::AUDIO_VIDEO);
+        let labels: Vec<&str> = elements.iter().map(|element| element.label).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Speaker",
+                "Line",
+                "Delivery",
+                "Cue",
+                "Scene heading",
+                "Transition"
+            ]
+        );
+        let shortcuts: Vec<&str> = elements.iter().map(|element| element.shortcut).collect();
+        assert_eq!(shortcuts, vec!["⌘3", "⌘5", "⌘4", "⌘2", "⌘1", "⌘6"]);
+
+        let menus = build(Some(nugget_core::AUDIO_VIDEO));
+        assert!(!menus.iter().any(|menu| menu.name == "Insert"));
+        let element = menus
+            .iter()
+            .find(|menu| menu.name == "Element")
+            .expect("Element menu");
+        assert_eq!(
+            action_names(element),
+            vec![
+                "Speaker",
+                "Line",
+                "Delivery",
+                "Cue",
+                "Scene heading",
+                "Transition",
+                "Bold",
+                "Italic",
+                "Underline"
+            ]
+        );
+    }
+
+    #[test]
+    fn books_keep_their_format_and_insert_menus() {
+        let menus = build(Some("nonfiction"));
+        assert!(menus.iter().any(|menu| menu.name == "Format"));
+        assert!(!menus.iter().any(|menu| menu.name == "Element"));
+        let insert = menus
+            .iter()
+            .find(|menu| menu.name == "Insert")
+            .expect("Insert menu");
+        assert_eq!(
+            action_names(insert),
+            vec!["Table", "Diagram or image…", "Scene break", "Divider"]
+        );
+    }
+
+    #[test]
+    fn screenplay_insert_menu_keeps_only_codex_entry() {
+        let menus = build(Some("screenplay"));
+        let insert = menus
+            .iter()
+            .find(|menu| menu.name == "Insert")
+            .expect("Insert menu");
+        assert_eq!(action_names(insert), vec!["Codex entry…"]);
+
+        let elements = script_elements("screenplay");
+        let labels: Vec<&str> = elements.iter().map(|element| element.label).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Scene heading",
+                "Action",
+                "Character",
+                "Parenthetical",
+                "Dialogue",
+                "Transition",
+                "Shot"
+            ]
+        );
+        let shortcuts: Vec<&str> = elements.iter().map(|element| element.shortcut).collect();
+        assert_eq!(shortcuts, vec!["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7"]);
     }
 
     #[test]

@@ -51,7 +51,14 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
 
     let is_fiction = project.template.id == "fiction";
     let is_poem = project.template.id == "poem";
-    let manuscript_label = if is_poem { "COLLECTION" } else { "MANUSCRIPT" };
+    let is_script = nugget_core::is_script(&project.template.id);
+    let manuscript_label = if is_poem {
+        "COLLECTION"
+    } else if is_script {
+        "SCRIPT"
+    } else {
+        "MANUSCRIPT"
+    };
 
     let header = div()
         .flex()
@@ -246,7 +253,13 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
     };
     let is_screenplay = project.template.id == "screenplay";
     let is_av = project.template.id == nugget_core::AUDIO_VIDEO;
-    let pages = app.pagination.as_ref().map(|p| p.total as u32);
+    let pages = app.pagination.as_ref().map(|p| {
+        if is_screenplay {
+            p.total.saturating_sub(1).max(1) as u32
+        } else {
+            p.total as u32
+        }
+    });
     let minutes = util::runtime_minutes(total);
     let fraction = if is_av {
         minutes as f32 / target.max(1) as f32

@@ -801,6 +801,9 @@ impl ChapterEditor {
 
     /// Inserts a horizontal rule on its own line.
     pub fn insert_horizontal_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screenplay {
+            return;
+        }
         self.insert_special_block(BlockKind::Rule, None, None, window, cx);
     }
 
@@ -924,6 +927,9 @@ impl ChapterEditor {
     /// Inserts a 2-column, 3-row table (first row header) at the caret,
     /// splitting the paragraph when the caret is inside one.
     pub fn insert_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screenplay {
+            return;
+        }
         const TABLE: &str = "Column 1\tColumn 2\nCell\tCell\nCell\tCell\n";
         let caret = self.cursor_offset();
         let block = self.doc.block_at(caret);
@@ -1164,6 +1170,9 @@ impl ChapterEditor {
 
     /// Opens a file picker and inserts the chosen image as a diagram block.
     pub fn pick_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screenplay {
+            return;
+        }
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -1187,6 +1196,9 @@ impl ChapterEditor {
     }
 
     pub fn insert_diagram_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screenplay {
+            return;
+        }
         let stored = self.store_image(path).unwrap_or_else(|| path.to_string());
         self.insert_special_block(BlockKind::Diagram, Some(&stored), None, window, cx);
     }
@@ -1200,6 +1212,9 @@ impl ChapterEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.screenplay {
+            return;
+        }
         let caption = caption.trim().replace(['\n', '\r'], " ");
         let caption = (!caption.is_empty()).then_some(caption.as_str());
         let stored = self.store_image(path).unwrap_or_else(|| path.to_string());
@@ -2048,8 +2063,11 @@ impl ChapterEditor {
                 }
                 return;
             }
-            // "***" or "---" then Enter makes a scene break.
-            if block.kind == BlockKind::Paragraph && input_rules::is_scene_break_text(&block.text) {
+            // "***" or "---" then Enter makes a scene break in books only.
+            if !self.screenplay
+                && block.kind == BlockKind::Paragraph
+                && input_rules::is_scene_break_text(&block.text)
+            {
                 self.doc.break_undo_group();
                 let ok = report(self.doc.delete(block.range.clone(), Origin::User)).is_some()
                     && report(self.doc.set_block_kind(
@@ -2431,6 +2449,9 @@ impl ChapterEditor {
     }
 
     fn scene_break(&mut self, _: &InsertSceneBreak, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screenplay {
+            return;
+        }
         let caret = self.cursor_offset();
         let block = self.doc.block_at(caret);
         self.doc.break_undo_group();

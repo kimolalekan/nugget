@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
@@ -256,6 +256,9 @@ pub struct NuggetApp {
     pub(crate) settings_section: SettingsSection,
     pub(crate) dark: bool,
     pub(crate) theme: AppTheme,
+    /// When the Welcome mark began its one-shot assemble animation. `None`
+    /// means it is shown still.
+    pub(crate) welcome_mark_start: Option<Instant>,
     pub(crate) project: Option<Project>,
     pub(crate) current: Option<Ulid>,
     pub(crate) editor: Entity<ChapterEditor>,
@@ -455,6 +458,7 @@ impl NuggetApp {
     pub fn new(project: Option<Project>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = AppSettings::load();
         let dark = settings.appearance.is_dark(is_dark(cx.window_appearance()));
+        let welcome_mark_start = project.is_none().then(Instant::now);
         let theme = AppTheme::resolve(settings.theme, dark);
         cx.set_global(theme);
         ComponentTheme::change(
@@ -1080,6 +1084,7 @@ impl NuggetApp {
             settings_section: SettingsSection::General,
             dark,
             theme,
+            welcome_mark_start,
             project: None,
             current: None,
             editor,
@@ -1242,7 +1247,7 @@ impl NuggetApp {
         };
 
         if let Some(project) = project {
-            app.open_project_object(project, cx);
+            app.open_project_object(project, window, cx);
         }
 
         // Save the open chapter even when the window is closed without ⌘Q.
@@ -1257,8 +1262,22 @@ impl NuggetApp {
 
     // ------------------------------------------------------------- projects
 
-    pub(crate) fn open_project_object(&mut self, project: Project, cx: &mut Context<Self>) {
+    pub(crate) fn open_project_object(
+        &mut self,
+        project: Project,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let search_placeholder = if project.template.is_script() {
+            "Search script…"
+        } else {
+            "Search book..."
+        };
+        self.search_input.update(cx, |input, cx| {
+            input.set_placeholder(search_placeholder, window, cx)
+        });
         // A reading belongs to the book it started in.
+        self.welcome_mark_start = None;
         self.stop_reading(cx);
         self.narration_panel = None;
         self.voice_confirm = None;
@@ -1274,6 +1293,11 @@ impl NuggetApp {
             // Fiction and screenplays reference characters, places and objects.
             "fiction" | "screenplay" => vec![InsertKind::Codex],
             _ => Vec::new(),
+        };
+        let script_elements = if nugget_core::is_script(&template_id) {
+            crate::menus::script_elements(&template_id).to_vec()
+        } else {
+            Vec::new()
         };
         let research = Library::load(&project).unwrap_or_default();
         let ideas = IdeaBoard::load(&project).unwrap_or_default();
@@ -1300,6 +1324,7 @@ impl NuggetApp {
         self.editor_toolbar.update(cx, move |toolbar, cx| {
             toolbar.set_insert_kinds(insert_kinds, cx);
             toolbar.set_tag_groups(nonfiction, cx);
+            toolbar.set_script_elements(script_elements, cx);
         });
         self.assistant.update(cx, |assistant, cx| {
             assistant.set_rewrites_enabled(rewrites, cx);
@@ -1367,9 +1392,14 @@ impl NuggetApp {
         cx.notify();
     }
 
-    pub(crate) fn open_project_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn open_project_path(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match Project::open(&path) {
-            Ok(project) => self.open_project_object(project, cx),
+            Ok(project) => self.open_project_object(project, window, cx),
             Err(err) => {
                 self.route = Route::Welcome;
                 self.notice = Some(format!("Couldn't open {}: {err}", path.display()).into());
@@ -1394,7 +1424,7 @@ impl NuggetApp {
             let _ = cx.update(|window, cx| {
                 let _ = this.update(cx, |app, cx| match picked {
                     Some(path) => {
-                        app.open_project_path(path, cx);
+                        app.open_project_path(path, window, cx);
                         app.editor.update(cx, |editor, cx| editor.focus(window, cx));
                     }
                     None => {
@@ -1423,9 +1453,12 @@ impl NuggetApp {
         self.proofread = None;
         self.assistant
             .update(cx, |assistant, cx| assistant.cancel_proofread(cx));
-        self.editor_toolbar
-            .update(cx, |toolbar, cx| toolbar.set_insert_kinds(Vec::new(), cx));
+        self.editor_toolbar.update(cx, |toolbar, cx| {
+            toolbar.set_insert_kinds(Vec::new(), cx);
+            toolbar.set_script_elements(Vec::new(), cx);
+        });
         self.route = Route::Welcome;
+        self.welcome_mark_start = None;
         self.recents = recent::load();
         self.loading_doc = true;
         self.editor
@@ -1435,6 +1468,9 @@ impl NuggetApp {
         self.loading_doc = false;
         self.assistant
             .update(cx, |assistant, cx| assistant.clear(cx));
+        self.search_input.update(cx, |input, cx| {
+            input.set_placeholder("Search book...", window, cx)
+        });
         self.refresh_context();
         window.set_window_title("Nugget");
         self.refresh_menus(cx);
@@ -1470,7 +1506,7 @@ impl NuggetApp {
     ) {
         self.book_menu_open = false;
         self.save_now(cx);
-        self.open_project_path(path, cx);
+        self.open_project_path(path, window, cx);
         self.editor
             .update(cx, |editor, cx| editor.focus(window, cx));
         cx.notify();
@@ -3616,7 +3652,7 @@ impl NuggetApp {
         match imported.into_project(&destination, &author) {
             Ok(project) => {
                 self.notice = None;
-                self.open_project_object(project, cx);
+                self.open_project_object(project, window, cx);
                 self.editor
                     .update(cx, |editor, cx| editor.focus(window, cx));
             }
@@ -3704,7 +3740,7 @@ impl NuggetApp {
                 if let Ok(template) = Template::by_id(&self.new_template) {
                     self.new_matter = nugget_core::MatterChoice::from_defaults(&template.matter);
                 }
-                self.open_project_object(project, cx);
+                self.open_project_object(project, window, cx);
                 self.editor
                     .update(cx, |editor, cx| editor.focus(window, cx));
             }
@@ -3979,9 +4015,9 @@ impl NuggetApp {
         let (trim_w, trim_h) = project.template.export.trim_inches();
         let trim = format_trim(trim_w, trim_h);
         if project.template.id == "screenplay" {
-            // One script page is about a minute of screen time.
-            let pages = pagination.total.saturating_sub(1).max(1);
-            let label = format!("{pages} pages · about {pages} min");
+            // The title page is not counted, so the first script page is 1.
+            let pages = pagination.total.saturating_sub(1).max(1) as u32;
+            let label = page_label(pages, self.pagination_counting);
             return (
                 label,
                 Some("Title page not counted. One page is about one minute on screen.".into()),
@@ -3995,29 +4031,49 @@ impl NuggetApp {
     /// Hands the current chapter's paragraph pages to the editor, which draws
     /// the fixed page indicator and the page-start markers in its left margin.
     pub(crate) fn sync_page_margins(&mut self, cx: &mut Context<Self>) {
-        let numbers =
-            match self.project.as_ref() {
-                Some(project) => {
-                    let index = self.current.and_then(|id| {
-                        project.outline().iter().position(|(_, node)| node.id == id)
-                    });
+        let (numbers, show_markers, hidden) = match self.project.as_ref() {
+            Some(project) => {
+                let audio_video = project.template.id == nugget_core::AUDIO_VIDEO;
+                let screenplay = project.template.id == "screenplay";
+                let index = self
+                    .current
+                    .and_then(|id| project.outline().iter().position(|(_, node)| node.id == id));
+                // Audio and video are measured in minutes, so their gutter has
+                // no print-page markers at all.
+                let numbers = if audio_video {
+                    None
+                } else {
                     match (index, self.pagination.as_ref()) {
-                        (Some(index), Some(pagination)) => pagination
-                            .paragraph_pages
-                            .get(index)
-                            .map(|paragraphs| PageNumbers {
-                                paragraphs: paragraphs.clone(),
-                                total: pagination.total,
-                                stale: self.pagination_counting,
-                            }),
+                        (Some(index), Some(pagination)) => {
+                            pagination.paragraph_pages.get(index).map(|paragraphs| {
+                                let mut paragraphs = paragraphs.clone();
+                                if screenplay {
+                                    // The title page is not counted: p. 2 is p. 1.
+                                    for page in &mut paragraphs {
+                                        *page = page.saturating_sub(1).max(1);
+                                    }
+                                }
+                                PageNumbers {
+                                    paragraphs,
+                                    total: if screenplay {
+                                        pagination.total.saturating_sub(1).max(1)
+                                    } else {
+                                        pagination.total
+                                    },
+                                    stale: self.pagination_counting,
+                                }
+                            })
+                        }
                         _ => None,
                     }
-                }
-                None => None,
-            };
-        let (show_markers, hidden) = match self.project.as_ref() {
-            Some(project) => (project.book.show_page_markers, self.focus_mode),
-            None => (true, self.focus_mode),
+                };
+                (
+                    numbers,
+                    project.book.show_page_markers && !audio_video,
+                    self.focus_mode,
+                )
+            }
+            None => (None, true, self.focus_mode),
         };
         self.editor.update(cx, |editor, cx| {
             editor.set_page_numbers(numbers, cx);
@@ -5814,6 +5870,10 @@ impl NuggetApp {
 
 impl Render for NuggetApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.route != Route::Welcome {
+            // Leaving Welcome ends the one-shot mark; returning shows it still.
+            self.welcome_mark_start = None;
+        }
         let context = match self.route {
             Route::Welcome => "Welcome",
             Route::NewProject => "NewProject",

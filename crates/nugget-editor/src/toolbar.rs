@@ -12,6 +12,7 @@
 use gpui::assets::IconName;
 use gpui::component::Icon;
 use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::tooltip::Tooltip;
 use gpui::{
     AnyElement, AppContext, Context, Focusable, FontWeight, InteractiveElement, IntoElement,
     ParentElement, PathPromptOptions, Pixels, Point, Render, SharedString,
@@ -28,6 +29,15 @@ pub enum InsertKind {
     Research,
     Idea,
     Codex,
+}
+
+/// One element offered by a script template's picker and Element menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptElement {
+    pub kind: BlockKind,
+    pub label: &'static str,
+    /// The shortcut as written in the menu, such as "⌘4".
+    pub shortcut: &'static str,
 }
 
 /// Actions the toolbar asks its owner to perform because only the app knows
@@ -60,6 +70,9 @@ pub struct EditorToolbar {
     tags_more: bool,
     reactions_under_more: bool,
     insert_kinds: Vec<InsertKind>,
+    /// The script template's elements, in menu order. Empty for books.
+    script_elements: Vec<ScriptElement>,
+    element_open: bool,
 }
 
 impl EditorToolbar {
@@ -76,11 +89,17 @@ impl EditorToolbar {
             cx.new(|cx| InputState::new(window, cx).placeholder("Caption (optional)"));
         cx.subscribe(&editor, |this: &mut Self, _, event: &EditorEvent, cx| {
             if matches!(event, EditorEvent::Changed | EditorEvent::SelectionChanged) {
-                if this.link_open || this.list_open || this.image_open || this.tags_open {
+                if this.link_open
+                    || this.list_open
+                    || this.image_open
+                    || this.tags_open
+                    || this.element_open
+                {
                     this.link_open = false;
                     this.list_open = false;
                     this.image_open = false;
                     this.tags_open = false;
+                    this.element_open = false;
                 }
                 // Selection changes must refresh the active block and mark
                 // states even when the document did not change.
@@ -145,6 +164,8 @@ impl EditorToolbar {
             tags_more: false,
             reactions_under_more: false,
             insert_kinds: Vec::new(),
+            script_elements: Vec::new(),
+            element_open: false,
         }
     }
 
@@ -157,11 +178,22 @@ impl EditorToolbar {
         }
     }
 
+    /// Shows the element picker for a script template. An empty list returns
+    /// the toolbar to its book layout.
+    pub fn set_script_elements(&mut self, elements: Vec<ScriptElement>, cx: &mut Context<Self>) {
+        if self.script_elements != elements {
+            self.script_elements = elements;
+            self.element_open = false;
+            cx.notify();
+        }
+    }
+
     fn request_insert(&mut self, kind: InsertKind, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.link_open = false;
         self.list_open = false;
         self.image_open = false;
         self.tags_open = false;
+        self.element_open = false;
         cx.emit(EditorToolbarEvent::Insert { kind, at });
         cx.notify();
     }
@@ -179,6 +211,7 @@ impl EditorToolbar {
         self.link_open = false;
         self.list_open = false;
         self.tags_open = false;
+        self.element_open = false;
         if self.image_open {
             self.image_open = false;
             self.image_error = None;
@@ -299,6 +332,7 @@ impl EditorToolbar {
         self.list_open = false;
         self.image_open = false;
         self.tags_open = false;
+        self.element_open = false;
         if self.link_open {
             self.link_open = false;
             self.link_error = None;
@@ -339,6 +373,7 @@ impl EditorToolbar {
         self.list_open = false;
         self.image_open = false;
         self.tags_open = false;
+        self.element_open = false;
         self.tags_more = false;
         self.link_error = None;
         self.image_error = None;
@@ -351,7 +386,19 @@ impl EditorToolbar {
         self.link_open = false;
         self.image_open = false;
         self.tags_open = false;
+        self.element_open = false;
         self.list_open = !self.list_open;
+        let editor = self.editor.clone();
+        editor.update(cx, |editor, cx| editor.focus(window, cx));
+        cx.notify();
+    }
+
+    fn toggle_elements(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.link_open = false;
+        self.list_open = false;
+        self.image_open = false;
+        self.tags_open = false;
+        self.element_open = !self.element_open;
         let editor = self.editor.clone();
         editor.update(cx, |editor, cx| editor.focus(window, cx));
         cx.notify();
@@ -361,6 +408,7 @@ impl EditorToolbar {
         self.link_open = false;
         self.list_open = false;
         self.image_open = false;
+        self.element_open = false;
         self.tags_open = !self.tags_open;
         self.tags_more = false;
         let editor = self.editor.clone();
@@ -382,19 +430,22 @@ impl EditorToolbar {
 
 impl Render for EditorToolbar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (theme, kind, bold, italic, strike, link) = {
+        let (theme, kind, current_kind, bold, italic, underline, strike, link) = {
             let editor = self.editor.read(cx);
             (
                 editor.style().theme.clone(),
                 editor.active_block_kind(),
+                editor.current_block_kind(),
                 editor.has_mark(MarkKey::Bold),
                 editor.has_mark(MarkKey::Italic),
+                editor.has_mark(MarkKey::Underline),
                 editor.has_mark(MarkKey::Strike),
                 editor.has_mark(MarkKey::Link),
             )
         };
         let list_active = matches!(kind, Some(BlockKind::Bullet | BlockKind::Ordered));
         let linked = self.editor.read(cx).selection_link().is_some();
+        let script = !self.script_elements.is_empty();
 
         let mut bar = div()
             .id("editor-toolbar")
@@ -430,132 +481,193 @@ impl Render for EditorToolbar {
             ))
             .child(separator(&theme));
 
-        // Blocks.
-        bar = bar
-            .child(tool_button(
-                "tb-h1",
-                IconName::Heading1,
-                kind == Some(BlockKind::Heading1),
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.set_block_kind(BlockKind::Heading1, window, cx),
-            ))
-            .child(tool_button(
-                "tb-h2",
-                IconName::Heading2,
-                kind == Some(BlockKind::Heading2),
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.set_block_kind(BlockKind::Heading2, window, cx),
-            ))
-            .child(tool_button(
-                "tb-p",
-                IconName::Pilcrow,
-                kind == Some(BlockKind::Paragraph),
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.set_block_kind(BlockKind::Paragraph, window, cx),
-            ))
-            .child(separator(&theme))
-            .child(tool_button(
-                "tb-bold",
-                IconName::Bold,
-                bold,
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.toggle_mark(MarkKey::Bold, window, cx),
-            ))
-            .child(tool_button(
-                "tb-italic",
-                IconName::Italic,
-                italic,
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.toggle_mark(MarkKey::Italic, window, cx),
-            ))
-            .child(tool_button(
-                "tb-strike",
-                IconName::Strikethrough,
-                strike,
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.toggle_mark(MarkKey::Strike, window, cx),
-            ))
-            .child(toolbar_button(
-                "tb-link",
-                IconName::Link,
-                link,
-                &theme,
-                cx,
-                |toolbar, window, cx| toolbar.toggle_link(window, cx),
-            ))
-            .child(tool_button(
-                "tb-quote",
-                IconName::Quote,
-                kind == Some(BlockKind::Quote),
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.set_block_kind(BlockKind::Quote, window, cx),
-            ))
-            .child(separator(&theme))
-            .child(toolbar_button(
-                "tb-list",
-                IconName::List,
-                list_active,
-                &theme,
-                cx,
-                |toolbar, window, cx| toolbar.toggle_list(window, cx),
-            ))
-            .child(tool_button(
-                "tb-table",
-                IconName::Table2,
-                kind == Some(BlockKind::Table),
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.insert_table(window, cx),
-            ))
-            .child(tool_button(
-                "tb-break",
-                IconName::CornerDownLeft,
-                false,
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.insert_soft_break(window, cx),
-            ))
-            .child(tool_button(
-                "tb-rule",
-                IconName::SeparatorHorizontal,
-                kind == Some(BlockKind::Rule),
-                &theme,
-                &self.editor,
-                cx,
-                |editor, window, cx| editor.insert_horizontal_rule(window, cx),
-            ))
-            .child(toolbar_button(
-                "tb-diagram",
-                IconName::Image,
-                self.image_open || kind == Some(BlockKind::Diagram),
-                &theme,
-                cx,
-                |toolbar, window, cx| toolbar.toggle_image(window, cx),
-            ))
-            .child(toolbar_button(
-                "tb-tags",
-                IconName::AudioLines,
-                self.tags_open,
-                &theme,
-                cx,
-                |toolbar, window, cx| toolbar.toggle_tags(window, cx),
-            ));
+        // Scripts get an element picker and the marks they use; books keep
+        // their paragraph, list and layout controls.
+        if script {
+            // The picker follows the caret, including empty lines, whose kind
+            // is already the element the line will become. Fall back to the
+            // template's first element rather than showing "Element".
+            let picker_kind = self
+                .script_elements
+                .iter()
+                .find(|element| element.kind == current_kind)
+                .or_else(|| self.script_elements.first())
+                .map(|element| element.kind);
+            let element_label = picker_kind
+                .and_then(|kind| {
+                    self.script_elements
+                        .iter()
+                        .find(|element| element.kind == kind)
+                })
+                .map_or("Element", |element| element.label);
+            bar = bar
+                .child(element_picker(element_label, self.element_open, &theme, cx))
+                .child(separator(&theme))
+                .child(script_tool_button(
+                    "tb-script-bold",
+                    IconName::Bold,
+                    bold,
+                    "Bold (⌘B)",
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.toggle_mark(MarkKey::Bold, window, cx),
+                ))
+                .child(script_tool_button(
+                    "tb-script-italic",
+                    IconName::Italic,
+                    italic,
+                    "Italic (⌘I)",
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.toggle_mark(MarkKey::Italic, window, cx),
+                ))
+                .child(script_tool_button(
+                    "tb-script-underline",
+                    IconName::Underline,
+                    underline,
+                    "Underline (⌘U)",
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.toggle_mark(MarkKey::Underline, window, cx),
+                ))
+                .child(toolbar_button(
+                    "tb-tags",
+                    IconName::AudioLines,
+                    self.tags_open,
+                    &theme,
+                    cx,
+                    |toolbar, window, cx| toolbar.toggle_tags(window, cx),
+                ));
+        } else {
+            bar = bar
+                .child(tool_button(
+                    "tb-h1",
+                    IconName::Heading1,
+                    kind == Some(BlockKind::Heading1),
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.set_block_kind(BlockKind::Heading1, window, cx),
+                ))
+                .child(tool_button(
+                    "tb-h2",
+                    IconName::Heading2,
+                    kind == Some(BlockKind::Heading2),
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.set_block_kind(BlockKind::Heading2, window, cx),
+                ))
+                .child(tool_button(
+                    "tb-p",
+                    IconName::Pilcrow,
+                    kind == Some(BlockKind::Paragraph),
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.set_block_kind(BlockKind::Paragraph, window, cx),
+                ))
+                .child(separator(&theme))
+                .child(tool_button(
+                    "tb-bold",
+                    IconName::Bold,
+                    bold,
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.toggle_mark(MarkKey::Bold, window, cx),
+                ))
+                .child(tool_button(
+                    "tb-italic",
+                    IconName::Italic,
+                    italic,
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.toggle_mark(MarkKey::Italic, window, cx),
+                ))
+                .child(tool_button(
+                    "tb-strike",
+                    IconName::Strikethrough,
+                    strike,
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.toggle_mark(MarkKey::Strike, window, cx),
+                ))
+                .child(toolbar_button(
+                    "tb-link",
+                    IconName::Link,
+                    link,
+                    &theme,
+                    cx,
+                    |toolbar, window, cx| toolbar.toggle_link(window, cx),
+                ))
+                .child(tool_button(
+                    "tb-quote",
+                    IconName::Quote,
+                    kind == Some(BlockKind::Quote),
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.set_block_kind(BlockKind::Quote, window, cx),
+                ))
+                .child(separator(&theme))
+                .child(toolbar_button(
+                    "tb-list",
+                    IconName::List,
+                    list_active,
+                    &theme,
+                    cx,
+                    |toolbar, window, cx| toolbar.toggle_list(window, cx),
+                ))
+                .child(tool_button(
+                    "tb-table",
+                    IconName::Table2,
+                    kind == Some(BlockKind::Table),
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.insert_table(window, cx),
+                ))
+                .child(tool_button(
+                    "tb-break",
+                    IconName::CornerDownLeft,
+                    false,
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.insert_soft_break(window, cx),
+                ))
+                .child(tool_button(
+                    "tb-rule",
+                    IconName::SeparatorHorizontal,
+                    kind == Some(BlockKind::Rule),
+                    &theme,
+                    &self.editor,
+                    cx,
+                    |editor, window, cx| editor.insert_horizontal_rule(window, cx),
+                ))
+                .child(toolbar_button(
+                    "tb-diagram",
+                    IconName::Image,
+                    self.image_open || kind == Some(BlockKind::Diagram),
+                    &theme,
+                    cx,
+                    |toolbar, window, cx| toolbar.toggle_image(window, cx),
+                ))
+                .child(toolbar_button(
+                    "tb-tags",
+                    IconName::AudioLines,
+                    self.tags_open,
+                    &theme,
+                    cx,
+                    |toolbar, window, cx| toolbar.toggle_tags(window, cx),
+                ));
+        }
 
         if !self.insert_kinds.is_empty() {
             bar = bar.child(separator(&theme));
@@ -580,7 +692,11 @@ impl Render for EditorToolbar {
             .relative()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape"
-                    && (this.link_open || this.list_open || this.image_open || this.tags_open)
+                    && (this.link_open
+                        || this.list_open
+                        || this.image_open
+                        || this.tags_open
+                        || this.element_open)
                 {
                     this.close_popovers(window, cx);
                     cx.stop_propagation();
@@ -589,6 +705,16 @@ impl Render for EditorToolbar {
             .child(bar);
         if self.link_open {
             root = root.child(deferred(self.link_popover(&theme, linked, cx)).with_priority(1));
+        }
+        if self.element_open {
+            let picker_kind = self
+                .script_elements
+                .iter()
+                .find(|element| element.kind == current_kind)
+                .or_else(|| self.script_elements.first())
+                .map(|element| element.kind);
+            root = root
+                .child(deferred(self.element_popover(&theme, picker_kind, cx)).with_priority(1));
         }
         if self.list_open {
             root = root.child(deferred(self.list_popover(&theme, kind, cx)).with_priority(1));
@@ -726,6 +852,81 @@ impl EditorToolbar {
         }
 
         panel.child(actions).into_any_element()
+    }
+
+    fn element_popover(
+        &self,
+        theme: &EditorTheme,
+        kind: Option<BlockKind>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut panel = div()
+            .id("element-popover")
+            // Block the editor underneath: without this a click here also
+            // reaches the editor's mouse-down, which moves the caret and
+            // closes this popover before the click lands.
+            .occlude()
+            .absolute()
+            .top(px(34.))
+            .left(px(0.))
+            .w(px(245.))
+            .p(px(5.))
+            .rounded(px(9.))
+            .border_1()
+            .border_color(theme.quote_bar)
+            .bg(theme.background)
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()));
+        for (index, element) in self.script_elements.iter().enumerate() {
+            let element_kind = element.kind;
+            let is_active = kind == Some(element_kind);
+            let mut row = div()
+                .id(("element-option", index))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .px(px(8.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .text_size(px(12.5))
+                .cursor_pointer()
+                .text_color(theme.text)
+                .hover(|this| this.bg(theme.code_background))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let editor = this.editor.clone();
+                    editor.update(cx, |editor, cx| {
+                        editor.set_block_kind(element_kind, window, cx)
+                    });
+                    this.element_open = false;
+                    editor.update(cx, |editor, cx| editor.focus(window, cx));
+                    cx.notify();
+                }))
+                .child(div().flex_1().child(element.label))
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(theme.muted)
+                        .child(element.shortcut),
+                );
+            if is_active {
+                row = row.bg(theme.selection);
+            }
+            panel = panel.child(row);
+        }
+        panel
+            .child(div().h(px(1.)).mx(px(6.)).my(px(4.)).bg(theme.quote_bar))
+            .child(
+                div()
+                    .px(px(8.))
+                    .py(px(4.))
+                    .text_size(px(10.5))
+                    .text_color(theme.muted)
+                    .child("Tab: next element · Enter: new line"),
+            )
+            .into_any_element()
     }
 
     fn list_popover(
@@ -999,6 +1200,33 @@ fn popover_input(input: &gpui::Entity<InputState>, theme: &EditorTheme) -> AnyEl
         .into_any_element()
 }
 
+fn element_picker(
+    label: &'static str,
+    open: bool,
+    theme: &EditorTheme,
+    cx: &mut Context<EditorToolbar>,
+) -> AnyElement {
+    let mut button = div()
+        .id("tb-element")
+        .h(px(26.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .text_color(if open { theme.accent } else { theme.text })
+        .hover(|this| this.bg(theme.code_background))
+        .on_click(cx.listener(|toolbar, _, window, cx| toolbar.toggle_elements(window, cx)))
+        .child(label)
+        .child(Icon::new(IconName::ChevronDown).w(px(12.)).h(px(12.)));
+    if open {
+        button = button.bg(theme.selection);
+    }
+    button.into_any_element()
+}
+
 fn toolbar_button(
     id: &'static str,
     icon_name: IconName,
@@ -1043,6 +1271,41 @@ fn tool_button(
     cx: &mut Context<EditorToolbar>,
     action: impl Fn(&mut ChapterEditor, &mut Window, &mut Context<ChapterEditor>) + 'static,
 ) -> AnyElement {
+    tool_button_with_tooltip(id, icon_name, active, None, theme, editor, cx, action)
+}
+
+fn script_tool_button(
+    id: &'static str,
+    icon_name: IconName,
+    active: bool,
+    tooltip: &'static str,
+    theme: &EditorTheme,
+    editor: &gpui::Entity<ChapterEditor>,
+    cx: &mut Context<EditorToolbar>,
+    action: impl Fn(&mut ChapterEditor, &mut Window, &mut Context<ChapterEditor>) + 'static,
+) -> AnyElement {
+    tool_button_with_tooltip(
+        id,
+        icon_name,
+        active,
+        Some(tooltip),
+        theme,
+        editor,
+        cx,
+        action,
+    )
+}
+
+fn tool_button_with_tooltip(
+    id: &'static str,
+    icon_name: IconName,
+    active: bool,
+    tooltip: Option<&'static str>,
+    theme: &EditorTheme,
+    editor: &gpui::Entity<ChapterEditor>,
+    cx: &mut Context<EditorToolbar>,
+    action: impl Fn(&mut ChapterEditor, &mut Window, &mut Context<ChapterEditor>) + 'static,
+) -> AnyElement {
     let editor = editor.clone();
     let mut button = div()
         .id(id)
@@ -1058,6 +1321,9 @@ fn tool_button(
             editor.update(cx, |editor, cx| action(editor, window, cx));
             cx.notify();
         }));
+    if let Some(tooltip) = tooltip {
+        button = button.tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx));
+    }
     if active {
         button = button.bg(theme.selection);
     }

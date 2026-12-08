@@ -7,7 +7,7 @@ use gpui::{
 use gpui_kit::assets::IconName;
 
 use crate::app::NuggetApp;
-use crate::components::{icon, logo_mark};
+use crate::components::{animated_logo_mark, icon};
 use crate::routes::{Route, SettingsSection};
 use crate::theme::AppTheme;
 use crate::util;
@@ -99,7 +99,12 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
         .justify_center()
         .px(px(40.))
         .py(px(32.))
-        .child(logo_mark(104.))
+        .child(animated_logo_mark(
+            104.,
+            app.dark,
+            app.welcome_mark_start,
+            cx.reduce_motion(),
+        ))
         .child(
             div()
                 .pt(px(14.))
@@ -268,7 +273,7 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
             .rounded(px(10.))
             .cursor_pointer()
             .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| {
-                app.open_project_path(path.clone(), cx);
+                app.open_project_path(path.clone(), window, cx);
                 app.editor.update(cx, |editor, cx| editor.focus(window, cx));
             }));
 

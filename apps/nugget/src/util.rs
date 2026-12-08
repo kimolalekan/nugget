@@ -16,9 +16,10 @@ pub fn format_count(n: u32) -> String {
 }
 
 /// A filename-safe version of a book title.
-/// Minutes a script runs when read aloud: "45 sec", "4 min", "1 hr 5 min".
+/// Minutes a script runs when read aloud, rounded to the nearest minute.
 pub fn runtime_minutes(words: u32) -> u32 {
-    words.div_ceil(nugget_core::SPOKEN_WORDS_PER_MINUTE as u32)
+    let per_minute = nugget_core::SPOKEN_WORDS_PER_MINUTE as u32;
+    (words + per_minute / 2) / per_minute
 }
 
 pub fn runtime_label(words: u32) -> String {
@@ -97,4 +98,24 @@ pub fn clock_time(timestamp: i64) -> String {
 pub fn is_in_cloud(path: &std::path::Path) -> bool {
     let text = path.to_string_lossy();
     text.contains("Mobile Documents") || text.contains("com~apple~CloudDocs")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{runtime_label, runtime_minutes};
+
+    #[test]
+    fn script_minutes_round_to_the_nearest_minute() {
+        assert_eq!(runtime_minutes(0), 0);
+        assert_eq!(runtime_minutes(74), 0);
+        assert_eq!(runtime_minutes(75), 1);
+        assert_eq!(runtime_minutes(224), 1);
+        assert_eq!(runtime_minutes(225), 2);
+    }
+
+    #[test]
+    fn runtime_label_keeps_seconds_under_a_minute() {
+        assert_eq!(runtime_label(74), "29 sec");
+        assert_eq!(runtime_label(150), "1 min");
+    }
 }
