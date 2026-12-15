@@ -34,7 +34,7 @@ cargo xtask check-deps
 ## Build the app and disk image
 
 ```sh
-cargo bundle                  # dist/Nugget.app for this Mac
+b               # dist/Nugget.app for this Mac
 cargo dmg                     # also dist/Nugget-<version>-arm64.dmg
 cargo dmg --universal         # one app for Apple silicon and Intel
 ```

@@ -13,7 +13,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use nugget_ai::prompts::Action;
 use nugget_ai::{provider_order, tag_for_provider};
-use nugget_core::{Node, Status};
+use nugget_core::{Node, NodeKind, Status};
 use nugget_doc::{TagExportMode, convert};
 use nugget_editor::{InsertKind, ReferenceKind};
 use nugget_export::Format as ExportFormat;
@@ -41,6 +41,9 @@ pub fn render(
     }
     if app.rename_target.is_some() {
         return rename_dialog(app, cx);
+    }
+    if app.synopsis_target.is_some() {
+        return synopsis_dialog(app, cx);
     }
     if app.book_details_open {
         return book_details_dialog(app, cx);
@@ -403,7 +406,7 @@ fn tag_hover(app: &mut NuggetApp, _cx: &mut Context<NuggetApp>) -> Option<AnyEle
 fn context_menu(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyElement> {
     let menu = app.context_menu?;
     let theme = app.theme;
-    let (part_label, unit_label, node_label, node_done) = {
+    let (part_label, unit_label, rename_title, node_done, can_add, can_finish, can_synopsis) = {
         let project = app.project.as_ref()?;
         let node = menu.node.and_then(|id| project.node(id));
         (
@@ -413,8 +416,17 @@ fn context_menu(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyE
                 .map(|kind| project.template.label_for(kind))
                 .unwrap_or_else(|| "Part".into()),
             project.template.label_for(project.template.unit_kind()),
-            node.map(|node| project.template.label_for(node.kind)),
+            node.map(|node| short_title(&node.title)),
             node.is_some_and(|node| node.status == Status::Done),
+            // Front and back matter pages are added from their group's plus,
+            // so their menus only edit the page.
+            menu.allow_add
+                && node.is_none_or(|node| !matches!(node.kind, NodeKind::Front | NodeKind::Back)),
+            // Grouping nodes (parts, acts, collections) have no status of
+            // their own, so they cannot be marked done.
+            node.is_some_and(|node| !node.kind.is_container()),
+            // Only content nodes carry a synopsis.
+            node.is_some_and(|node| node.kind.has_synopsis()),
         )
     };
     let target = menu.node;
@@ -430,7 +442,7 @@ fn context_menu(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyE
         .gap(px(1.));
 
     // "New part" only belongs to the binder-level menu, not to a chapter's.
-    if target.is_none() {
+    if target.is_none() && can_add {
         panel = panel.child(menu_item(
             "menu-add-part",
             format!("New {part_label}"),
@@ -440,27 +452,44 @@ fn context_menu(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyE
             cx,
         ));
     }
-    panel = panel.child(menu_item(
-        "menu-add-unit",
-        format!("New {unit_label}"),
-        false,
-        theme,
-        move |app, window, cx| app.add_chapter(target, window, cx),
-        cx,
-    ));
+    if can_add {
+        panel = panel.child(menu_item(
+            "menu-add-unit",
+            format!("New {unit_label}"),
+            false,
+            theme,
+            move |app, window, cx| match target {
+                Some(id) => app.add_chapter_after(id, window, cx),
+                None => app.add_chapter(None, window, cx),
+            },
+            cx,
+        ));
+    }
 
-    if let (Some(node), Some(node_label)) = (target, node_label) {
-        panel = panel
-            .child(div().h(px(1.)).mx(px(6.)).my(px(3.)).bg(theme.border))
-            .child(menu_item(
-                "menu-rename",
-                format!("Rename {node_label}"),
+    if let (Some(node), Some(title)) = (target, rename_title) {
+        if can_add {
+            panel = panel.child(div().h(px(1.)).mx(px(6.)).my(px(3.)).bg(theme.border));
+        }
+        panel = panel.child(menu_item(
+            "menu-rename",
+            format!("Rename {title}"),
+            false,
+            theme,
+            move |app, window, cx| app.begin_rename(node, window, cx),
+            cx,
+        ));
+        if menu.allow_add && can_synopsis {
+            panel = panel.child(menu_item(
+                "menu-synopsis",
+                "Edit synopsis…".to_string(),
                 false,
                 theme,
-                move |app, window, cx| app.begin_rename(node, window, cx),
+                move |app, window, cx| app.begin_synopsis(node, window, cx),
                 cx,
-            ))
-            .child(menu_item(
+            ));
+        }
+        if can_finish {
+            panel = panel.child(menu_item(
                 "menu-toggle-done",
                 if node_done {
                     "Mark as not done".to_string()
@@ -471,7 +500,9 @@ fn context_menu(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyE
                 theme,
                 move |app, _, cx| app.set_node_done(node, !node_done, cx),
                 cx,
-            ))
+            ));
+        }
+        panel = panel
             .child(div().h(px(1.)).mx(px(6.)).my(px(3.)).bg(theme.border))
             .child(menu_item(
                 "menu-delete",
@@ -852,6 +883,17 @@ fn book_row(
     row.into_any_element()
 }
 
+/// Keeps a rename label inside the menu's fixed width.
+fn short_title(title: &str) -> String {
+    const MAX: usize = 30;
+    if title.chars().count() <= MAX {
+        return title.to_string();
+    }
+    let mut short: String = title.chars().take(MAX - 1).collect();
+    short.push('…');
+    short
+}
+
 fn menu_item(
     id: &'static str,
     label: String,
@@ -1126,6 +1168,84 @@ fn rename_dialog(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<Any
     Some(backdrop(panel, cx))
 }
 
+fn synopsis_dialog(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyElement> {
+    let id = app.synopsis_target?;
+    let theme = app.theme;
+    let title = {
+        let project = app.project.as_ref()?;
+        project.node(id)?.title.clone()
+    };
+
+    let panel = div()
+        .w(px(460.))
+        .p(px(18.))
+        .rounded(px(12.))
+        .bg(theme.card_bg)
+        .border_1()
+        .border_color(theme.border)
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            div()
+                .font_family(theme.display_font())
+                .text_size(px(20.))
+                .font_weight(FontWeight::BOLD)
+                .child("Synopsis"),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(theme.text_muted)
+                .child(format!(
+                    "A short summary of “{}”. It shows on the corkboard and under the chapter title.",
+                    short_title(&title)
+                )),
+        )
+        .child(
+            div()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.field_bg)
+                .p(px(8.))
+                .child(
+                    Textarea::new(&app.synopsis_input)
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full()
+                        .text_size(px(13.)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(dialog_button(
+                    "synopsis-cancel",
+                    "Cancel",
+                    false,
+                    false,
+                    theme,
+                    move |app, cx| app.cancel_synopsis(cx),
+                    cx,
+                ))
+                .child(dialog_button(
+                    "synopsis-save",
+                    "Save",
+                    true,
+                    false,
+                    theme,
+                    move |app, cx| app.commit_synopsis(cx),
+                    cx,
+                )),
+        )
+        .into_any_element();
+
+    Some(backdrop(panel, cx))
+}
+
 fn delete_dialog(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyElement> {
     let id = app.delete_target?;
     let theme = app.theme;
@@ -1341,6 +1461,7 @@ fn backdrop(panel: AnyElement, cx: &mut Context<NuggetApp>) -> AnyElement {
         .justify_center()
         .on_click(cx.listener(|app, _, _, cx| {
             app.rename_target = None;
+            app.synopsis_target = None;
             app.book_details_open = false;
             app.delete_target = None;
             app.note_dialog = None;

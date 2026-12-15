@@ -73,11 +73,13 @@ pub(crate) struct SelectionCapture {
 }
 
 /// An open ellipsis/context menu. `node` is `None` for the binder header,
-/// which only offers "New part" and "New chapter".
+/// which only offers "New part" and "New chapter". `allow_add` is off for
+/// corkboard cards, whose menu only edits the card.
 #[derive(Clone, Copy)]
 pub(crate) struct ContextMenu {
     pub node: Option<Ulid>,
     pub position: Point<Pixels>,
+    pub allow_add: bool,
 }
 
 /// One saved cover image with the prompt and model that produced it.
@@ -364,6 +366,9 @@ pub struct NuggetApp {
     pub(crate) book_search_input: Entity<InputState>,
     pub(crate) rename_target: Option<Ulid>,
     pub(crate) rename_input: Entity<InputState>,
+    /// The node whose synopsis is being edited.
+    pub(crate) synopsis_target: Option<Ulid>,
+    pub(crate) synopsis_input: Entity<TextareaState>,
     pub(crate) delete_target: Option<Ulid>,
     pub(crate) search_input: Entity<InputState>,
     pub(crate) font_selects: [Entity<SelectState<Vec<String>>>; 4],
@@ -521,6 +526,11 @@ impl NuggetApp {
         let new_author_input = cx.new(|cx| InputState::new(window, cx).placeholder("Pen name"));
         let new_target_input = cx.new(|cx| InputState::new(window, cx).placeholder("Target words"));
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
+        let synopsis_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("A sentence or two about this chapter")
+                .auto_grow(3, 8)
+        });
         let book_details_title_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Book title"));
         let publishing_form = crate::book_details::PublishingForm::new(window, cx);
@@ -1176,6 +1186,8 @@ impl NuggetApp {
             book_search_input,
             rename_target: None,
             rename_input,
+            synopsis_target: None,
+            synopsis_input,
             delete_target: None,
             search_input,
             font_selects,
@@ -1444,6 +1456,9 @@ impl NuggetApp {
         self.voice_confirm = None;
         self.project = None;
         self.current = None;
+        self.rename_target = None;
+        self.synopsis_target = None;
+        self.delete_target = None;
         self.view_menu = None;
         self.format_menu = None;
         self.book_details_open = false;
@@ -4372,7 +4387,9 @@ impl NuggetApp {
                 return;
             };
             let title = format!("New {}", project.template.label_for(kind).to_lowercase());
-            project.add_node(None, None, Node::new(kind, title))
+            // Parts belong to the manuscript, so they go before any back matter.
+            let index = project.manuscript_end();
+            project.add_node(None, Some(index), Node::new(kind, title))
         };
         match result {
             Ok(id) => self.open_node(id, window, cx),
@@ -4398,13 +4415,12 @@ impl NuggetApp {
             };
             let part_kind = project.template.part_kind();
             let unit_kind = project.template.unit_kind();
+            let end = project.manuscript_end();
             let parent = match near {
                 Some(id) => top_ancestor(&project.book.nodes, id)
                     .filter(|node| Some(node.kind) == part_kind)
                     .map(|node| node.id),
-                None => project
-                    .book
-                    .nodes
+                None => project.book.nodes[..end]
                     .last()
                     .filter(|node| Some(node.kind) == part_kind)
                     .map(|node| node.id),
@@ -4413,8 +4429,53 @@ impl NuggetApp {
                 "New {}",
                 project.template.label_for(unit_kind).to_lowercase()
             );
-            project.add_node(parent, None, Node::new(unit_kind, title))
+            // Keep new units inside the manuscript instead of after back matter.
+            let index = match parent {
+                Some(_) => None,
+                None => Some(end),
+            };
+            project.add_node(parent, index, Node::new(unit_kind, title))
         };
+        match result {
+            Ok(id) => self.open_node(id, window, cx),
+            Err(err) => {
+                self.status = format!("Couldn't add a chapter: {err}").into();
+                cx.notify();
+            }
+        }
+    }
+
+    /// Adds a new unit directly after `target` when that node is itself a unit,
+    /// so "New chapter" from a chapter's menu lands right below it. Other
+    /// targets fall back to [`Self::add_chapter`]'s rules.
+    pub(crate) fn add_chapter_after(
+        &mut self,
+        target: Ulid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (unit_kind, title, is_unit) = {
+            let Some(project) = self.project.as_ref() else {
+                return;
+            };
+            let unit_kind = project.template.unit_kind();
+            let is_unit = project
+                .node(target)
+                .is_some_and(|node| node.kind == unit_kind);
+            let title = format!(
+                "New {}",
+                project.template.label_for(unit_kind).to_lowercase()
+            );
+            (unit_kind, title, is_unit)
+        };
+        if !is_unit {
+            return self.add_chapter(Some(target), window, cx);
+        }
+        let result = self
+            .project
+            .as_mut()
+            .expect("project exists")
+            .insert_after(target, Node::new(unit_kind, title));
         match result {
             Ok(id) => self.open_node(id, window, cx),
             Err(err) => {
@@ -4470,6 +4531,49 @@ impl NuggetApp {
 
     pub(crate) fn cancel_rename(&mut self, cx: &mut Context<Self>) {
         self.rename_target = None;
+        cx.notify();
+    }
+
+    /// Opens the synopsis editor for a chapter, scene or poem.
+    pub(crate) fn begin_synopsis(&mut self, id: Ulid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.project.as_ref().and_then(|project| project.node(id)) else {
+            return;
+        };
+        if !node.kind.has_synopsis() {
+            return;
+        }
+        let current = node.synopsis.clone();
+        self.synopsis_target = Some(id);
+        self.synopsis_input
+            .update(cx, |input, cx| input.set_value(current, window, cx));
+        let handle = self.synopsis_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn commit_synopsis(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.synopsis_target.take() else {
+            return;
+        };
+        let synopsis = self
+            .synopsis_input
+            .read(cx)
+            .text()
+            .to_string()
+            .trim()
+            .to_string();
+        if let Some(project) = self.project.as_mut() {
+            if let Some(node) = project.node_mut(id) {
+                node.synopsis = synopsis;
+            }
+            let _ = project.save();
+        }
+        self.refresh_context();
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_synopsis(&mut self, cx: &mut Context<Self>) {
+        self.synopsis_target = None;
         cx.notify();
     }
 
@@ -5767,6 +5871,10 @@ impl NuggetApp {
             self.close_narration_panel(cx);
             return;
         }
+        if self.synopsis_target.is_some() {
+            self.cancel_synopsis(cx);
+            return;
+        }
         if self.go_to_page.is_some() {
             self.close_go_to_page(window, cx);
             return;
@@ -5817,6 +5925,16 @@ impl NuggetApp {
         }
         if self.reading.is_some() {
             self.stop_reading(cx);
+            return;
+        }
+        if self.editor_toolbar.read(cx).search_is_open() {
+            self.editor_toolbar
+                .update(cx, |toolbar, cx| toolbar.close_search(window, cx));
+            return;
+        }
+        if self.note_idea_toolbar.read(cx).search_is_open() {
+            self.note_idea_toolbar
+                .update(cx, |toolbar, cx| toolbar.close_search(window, cx));
             return;
         }
         if self

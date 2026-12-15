@@ -7,7 +7,7 @@ use gpui::{
     img, px,
 };
 use gpui_kit::assets::IconName;
-use nugget_core::{CodexKind, Node, NodeKind, Status};
+use nugget_core::{CodexKind, Node, NodeKind, Project, Status, Ulid};
 use nugget_doc::{BlockKind, convert};
 
 use crate::app::{ContextMenu, NoteTarget, NuggetApp};
@@ -149,6 +149,22 @@ fn word_label(words: u32) -> String {
     }
 }
 
+/// A short taste of a page's text, for a front or back matter card.
+/// Empty when the page has no text yet.
+fn body_excerpt(project: &Project, id: Ulid) -> String {
+    const LIMIT: usize = 140;
+    let Ok(doc) = project.load_doc(id) else {
+        return String::new();
+    };
+    let flat = doc.text().split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = flat.chars();
+    let mut short: String = chars.by_ref().take(LIMIT).collect();
+    if chars.next().is_some() {
+        short.push('…');
+    }
+    short
+}
+
 fn note_add_button(
     id: &'static str,
     label: String,
@@ -204,6 +220,7 @@ fn card(
     node: &Node,
     active: bool,
     fiction: bool,
+    matter_excerpt: Option<String>,
     theme: AppTheme,
     cx: &mut Context<NuggetApp>,
 ) -> AnyElement {
@@ -213,6 +230,46 @@ fn card(
     let pov = node.fields.get("pov").cloned();
     let title = node.title.clone();
     let kind_label = format!("{} {:02}", node.kind.as_str().to_uppercase(), number);
+
+    // Front and back matter have no synopsis: show a taste of the page itself.
+    let body: AnyElement = if let Some(excerpt) = matter_excerpt {
+        let empty = excerpt.trim().is_empty();
+        div()
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(if empty {
+                theme.text_faint
+            } else {
+                theme.text_muted
+            })
+            .child(if empty { "....".to_string() } else { excerpt })
+            .into_any_element()
+    } else if node.kind.has_synopsis() {
+        div()
+            .id(("cork-synopsis", number))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|this| this.bg(theme.hover_bg))
+            .on_click(cx.listener(move |app, _, window, cx| {
+                cx.stop_propagation();
+                app.begin_synopsis(id, window, cx);
+            }))
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(if node.synopsis.is_empty() {
+                theme.text_faint
+            } else {
+                theme.text_muted
+            })
+            .child(if node.synopsis.is_empty() {
+                "Add a synopsis…".to_string()
+            } else {
+                node.synopsis.clone()
+            })
+            .into_any_element()
+    } else {
+        div().into_any_element()
+    };
 
     let mut footer_left = div()
         .flex()
@@ -296,6 +353,7 @@ fn card(
                                 app.context_menu = Some(ContextMenu {
                                     node: Some(id),
                                     position: event.position(),
+                                    allow_add: false,
                                 });
                                 cx.notify();
                             }))
@@ -312,21 +370,7 @@ fn card(
             .line_height(px(22.))
             .child(title),
     )
-    .child(
-        div()
-            .text_size(px(12.))
-            .line_height(px(17.))
-            .text_color(if node.synopsis.is_empty() {
-                theme.text_faint
-            } else {
-                theme.text_muted
-            })
-            .child(if node.synopsis.is_empty() {
-                "No synopsis yet.".to_string()
-            } else {
-                node.synopsis.clone()
-            }),
-    )
+    .child(body)
     .child(div().flex_1())
     .child(
         div()
@@ -355,34 +399,49 @@ pub fn corkboard(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement
     let fiction = project.template.id == "fiction";
     let noun = if fiction { "scenes" } else { "chapters" };
 
-    let mut groups: Vec<(String, Vec<&Node>)> = Vec::new();
+    // Front matter leads, the manuscript sits in the middle, back matter ends.
+    let mut front: Vec<&Node> = Vec::new();
+    let mut manuscript: Vec<(String, Vec<&Node>)> = Vec::new();
+    let mut back: Vec<&Node> = Vec::new();
     if fiction {
         for top in &project.book.nodes {
-            let mut scenes = Vec::new();
-            collect_kind(top, NodeKind::Scene, &mut scenes);
-            if !scenes.is_empty() {
-                groups.push((top.title.clone(), scenes));
+            match top.kind {
+                NodeKind::Front => front.push(top),
+                NodeKind::Back => back.push(top),
+                _ => {
+                    let mut scenes = Vec::new();
+                    collect_kind(top, NodeKind::Scene, &mut scenes);
+                    if !scenes.is_empty() {
+                        manuscript.push((top.title.clone(), scenes));
+                    }
+                }
             }
         }
     } else {
         let part_kind = project.template.part_kind();
-        let mut front = Vec::new();
         let mut loose = Vec::new();
         for top in &project.book.nodes {
-            if Some(top.kind) == part_kind {
-                groups.push((top.title.clone(), top.children.iter().collect()));
-            } else if matches!(top.kind, NodeKind::Front | NodeKind::Back) {
-                front.push(top);
-            } else {
-                loose.push(top);
+            match top.kind {
+                NodeKind::Front => front.push(top),
+                NodeKind::Back => back.push(top),
+                _ if Some(top.kind) == part_kind => {
+                    manuscript.push((top.title.clone(), top.children.iter().collect()));
+                }
+                _ => loose.push(top),
             }
         }
         if !loose.is_empty() {
-            groups.push(("Chapters".into(), loose));
+            manuscript.push(("Chapters".into(), loose));
         }
-        if !front.is_empty() {
-            groups.insert(0, ("Front matter".into(), front));
-        }
+    }
+
+    let mut groups: Vec<(String, Vec<&Node>)> = Vec::new();
+    if !front.is_empty() {
+        groups.push(("Front matter".into(), front));
+    }
+    groups.extend(manuscript);
+    if !back.is_empty() {
+        groups.push(("Back matter".into(), back));
     }
 
     let all_cards = groups.iter().map(|(_, nodes)| nodes.len()).sum::<usize>();
@@ -391,49 +450,6 @@ pub fn corkboard(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement
         .flat_map(|(_, nodes)| nodes.iter())
         .map(|node| node.total_words())
         .sum::<u32>();
-
-    let toolbar = div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .child(
-            div()
-                .id("cork-new-part")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(11.))
-                .py(px(6.))
-                .rounded(px(7.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.card_bg)
-                .text_size(px(12.5))
-                .cursor_pointer()
-                .hover(|this| this.bg(theme.hover_bg))
-                .on_click(cx.listener(|app, _, window, cx| app.add_part(window, cx)))
-                .child(icon(IconName::Plus, 13., theme.text))
-                .child("New part"),
-        )
-        .child(
-            div()
-                .id("cork-new")
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(11.))
-                .py(px(6.))
-                .rounded(px(7.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.card_bg)
-                .text_size(px(12.5))
-                .cursor_pointer()
-                .hover(|this| this.bg(theme.hover_bg))
-                .on_click(cx.listener(|app, _, window, cx| app.add_chapter(None, window, cx)))
-                .child(icon(IconName::Plus, 13., theme.text))
-                .child("New card"),
-        );
 
     let mut body = div().flex().flex_col().gap(px(22.));
     let mut number = 0;
@@ -444,11 +460,14 @@ pub fn corkboard(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement
         for node in nodes {
             number += 1;
             words += node.total_words();
+            let excerpt = matches!(node.kind, NodeKind::Front | NodeKind::Back)
+                .then(|| body_excerpt(project, node.id));
             cards.push(card(
                 number,
                 node,
                 current == Some(node.id),
                 fiction,
+                excerpt,
                 theme,
                 cx,
             ));
@@ -493,7 +512,7 @@ pub fn corkboard(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement
     if shown == 0 {
         body = body.child(empty_state(
             "No cards yet",
-            "Add a new card to start the corkboard.",
+            "Add to the manuscript in the binder to see cards here.",
             theme,
         ));
     }
@@ -507,7 +526,7 @@ pub fn corkboard(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement
             noun,
             util::format_count(all_words)
         ),
-        Some(toolbar.into_any_element()),
+        None,
         theme,
         body.into_any_element(),
     )
@@ -579,10 +598,10 @@ pub fn outline(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
                             div()
                                 .text_size(px(11.5))
                                 .text_color(theme.text_muted)
-                                .child(if node.synopsis.is_empty() {
-                                    node.kind.as_str().to_string()
-                                } else {
+                                .child(if node.kind.has_synopsis() && !node.synopsis.is_empty() {
                                     node.synopsis.clone()
+                                } else {
+                                    node.kind.as_str().to_string()
                                 }),
                         ),
                 )

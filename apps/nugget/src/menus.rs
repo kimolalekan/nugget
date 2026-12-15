@@ -11,11 +11,11 @@ use nugget_doc::BlockKind;
 use nugget_editor::ScriptElement;
 use nugget_editor::actions as ed;
 
-use crate::app::{GoToPage as GoToPageState, InsertPicker, NuggetApp};
+use crate::app::{GoToPage as GoToPageState, InsertPicker, NoteDialog, NuggetApp};
 use crate::routes::{CenterTab, Route, SettingsSection};
 use crate::{
-    AiActions, ExportAll, NewBook, NewSection, OpenKeys, OpenProject, Quit, Save, TakeSnapshot,
-    ToggleAssistant, ToggleDark,
+    AiActions, ExportAll, FindInChapter, NewBook, NewSection, OpenKeys, OpenProject, Quit, Save,
+    TakeSnapshot, ToggleAssistant, ToggleDark,
 };
 
 gpui_kit::actions!(
@@ -328,6 +328,7 @@ pub fn build(template: Option<&str>) -> Vec<Menu> {
             MenuItem::os_action("Paste", ed::Paste, OsAction::Paste),
             MenuItem::os_action("Select all", ed::SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
+            MenuItem::action("Find in Chapter…", FindInChapter),
             MenuItem::action("Go to page…", GoToPage),
         ]),
         element_menu,
@@ -372,6 +373,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(key(format!("{m}-w")), CloseBook, Some("ProjectView")),
         KeyBinding::new(key(format!("alt-{m}-i")), BookDetails, Some("ProjectView")),
         KeyBinding::new(key(format!("{m}-g")), GoToPage, Some("ProjectView")),
+        KeyBinding::new(key(format!("{m}-f")), FindInChapter, Some("ProjectView")),
         KeyBinding::new(
             key(format!("{m}-shift-f")),
             ToggleFocus,
@@ -402,6 +404,21 @@ pub fn listeners(root: gpui::Div, cx: &mut gpui::Context<NuggetApp>) -> gpui::Di
             if app.project.is_some() {
                 app.begin_book_details(window, cx);
             }
+        }))
+        .on_action(cx.listener(|app, _: &FindInChapter, window, cx| {
+            if app.route != Route::Project {
+                return;
+            }
+            // The idea dialog has its own editor and toolbar.
+            if matches!(app.note_dialog, Some(NoteDialog::Idea { .. })) {
+                app.note_idea_toolbar
+                    .update(cx, |toolbar, cx| toolbar.open_search(window, cx));
+                return;
+            }
+            app.center_tab = CenterTab::Write;
+            app.editor_toolbar
+                .update(cx, |toolbar, cx| toolbar.open_search(window, cx));
+            cx.notify();
         }))
         .on_action(cx.listener(|app, _: &GoToPage, window, cx| {
             if app.route != Route::Project {

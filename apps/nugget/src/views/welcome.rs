@@ -88,6 +88,40 @@ fn tile_colors(template: &str) -> (Hsla, Hsla) {
     }
 }
 
+/// A compact secondary button for the empty recent pane.
+fn quiet_button(
+    id: &'static str,
+    icon_name: IconName,
+    label: &'static str,
+    theme: AppTheme,
+    on_click: impl Fn(&mut NuggetApp, &mut Window, &mut Context<NuggetApp>) + 'static,
+    cx: &mut Context<NuggetApp>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .px(px(13.))
+        .py(px(8.))
+        .rounded(px(9.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.card_bg)
+        .cursor_pointer()
+        .hover(|this| this.bg(theme.hover_bg))
+        .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| on_click(app, window, cx)))
+        .child(icon(icon_name, 14., theme.text_muted))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text)
+                .child(label),
+        )
+        .into_any_element()
+}
+
 pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
     let theme = app.theme;
 
@@ -189,10 +223,69 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
     if app.recents.is_empty() {
         list = list.child(
             div()
-                .py(px(18.))
-                .text_size(px(13.))
-                .text_color(theme.text_muted)
-                .child("No projects yet. Start something new to see it here."),
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .pb(px(26.))
+                .child(
+                    div()
+                        .w(px(48.))
+                        .h(px(48.))
+                        .rounded(px(14.))
+                        .bg(theme.selected_bg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(IconName::BookOpenText, 22., theme.accent)),
+                )
+                .child(
+                    div()
+                        .pt(px(4.))
+                        .font_family(theme.display_font())
+                        .text_size(px(26.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(theme.text)
+                        .child("Start writing your masterpiece"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(theme.text_muted)
+                        .child("New and opened books appear here. Set things up first, or start a project."),
+                )
+                .child(
+                    div()
+                        .pt(px(8.))
+                        .flex()
+                        .gap(px(8.))
+                        .child(quiet_button(
+                            "welcome-empty-book-settings",
+                            IconName::Settings,
+                            "Book settings",
+                            theme,
+                            |app, _, cx| {
+                                app.route = Route::Settings;
+                                app.settings_section = SettingsSection::Editor;
+                                cx.notify();
+                            },
+                            cx,
+                        ))
+                        .child(quiet_button(
+                            "welcome-empty-ai",
+                            IconName::Sparkles,
+                            "AI assistance",
+                            theme,
+                            |app, _, cx| {
+                                app.route = Route::Settings;
+                                app.settings_section = SettingsSection::Providers;
+                                cx.notify();
+                            },
+                            cx,
+                        )),
+                ),
         );
     }
 

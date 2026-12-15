@@ -49,6 +49,7 @@ gpui_kit::actions!(
         TakeSnapshot,
         ExportAll,
         ToggleDark,
+        FindInChapter,
         Dismiss
     ]
 );

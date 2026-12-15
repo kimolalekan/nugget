@@ -55,6 +55,12 @@ impl NodeKind {
     pub fn is_container(self) -> bool {
         matches!(self, NodeKind::Part | NodeKind::Act | NodeKind::Collection)
     }
+
+    /// Only content nodes carry a synopsis. Front and back matter pages hold
+    /// their own text, and grouping nodes have none.
+    pub fn has_synopsis(self) -> bool {
+        !self.is_container() && !matches!(self, NodeKind::Front | NodeKind::Back)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -377,6 +383,22 @@ impl Project {
         Ok(id)
     }
 
+    /// The position just past the manuscript, before any back matter.
+    pub fn manuscript_end(&self) -> usize {
+        self.book
+            .nodes
+            .iter()
+            .position(|node| node.kind == NodeKind::Back)
+            .unwrap_or(self.book.nodes.len())
+    }
+
+    /// Inserts `node` directly after the sibling `id`, under the same parent.
+    pub fn insert_after(&mut self, id: Ulid, node: Node) -> Result<Ulid, CoreError> {
+        let (parent, index) =
+            locate(&self.book.nodes, id, None).ok_or(CoreError::NodeNotFound(id))?;
+        self.add_node(parent, Some(index + 1), node)
+    }
+
     /// Moves a node (with its children) to a new parent and position.
     pub fn move_node(
         &mut self,
@@ -522,6 +544,19 @@ fn copy_package(src: &Path, dst: &Path) -> Result<(), CoreError> {
         }
     }
     Ok(())
+}
+
+/// The parent and index of `id` among its siblings.
+fn locate(nodes: &[Node], id: Ulid, parent: Option<Ulid>) -> Option<(Option<Ulid>, usize)> {
+    for (index, node) in nodes.iter().enumerate() {
+        if node.id == id {
+            return Some((parent, index));
+        }
+        if let Some(found) = locate(&node.children, id, Some(node.id)) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn find(nodes: &[Node], id: Ulid) -> Option<&Node> {
@@ -691,6 +726,75 @@ created = "2024-01-01T00:00:00Z"
         assert_eq!(project.book.nodes[0].id, act);
         project.remove_node(ch2).unwrap();
         assert!(project.node(ch2).is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn only_content_nodes_have_synopses() {
+        assert!(NodeKind::Chapter.has_synopsis());
+        assert!(NodeKind::Scene.has_synopsis());
+        assert!(NodeKind::Section.has_synopsis());
+        assert!(NodeKind::Poem.has_synopsis());
+        assert!(!NodeKind::Part.has_synopsis());
+        assert!(!NodeKind::Act.has_synopsis());
+        assert!(!NodeKind::Collection.has_synopsis());
+        assert!(!NodeKind::Front.has_synopsis());
+        assert!(!NodeKind::Back.has_synopsis());
+    }
+
+    #[test]
+    fn manuscript_ends_before_back_matter() {
+        let dir = temp_dir("manuscript-end");
+        let project = Project::create(
+            dir.join("Essays"),
+            CreateOptions {
+                title: "Essays".into(),
+                template: "nonfiction".into(),
+                use_parts: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let end = project.manuscript_end();
+        assert!(
+            project.book.nodes[..end]
+                .iter()
+                .all(|node| node.kind != NodeKind::Back)
+        );
+        assert_eq!(project.book.nodes[end].kind, NodeKind::Back);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn insert_after_lands_next_to_the_sibling() {
+        let dir = temp_dir("insert-after");
+        let mut project = Project::create(
+            dir.join("Novel"),
+            CreateOptions {
+                title: "Novel".into(),
+                author: String::new(),
+                template: "fiction".into(),
+                use_parts: true,
+                // No front or back matter, so the act is the first node.
+                matter: Some(MatterChoice::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let act = project.book.nodes[0].id;
+        let ch1 = project.book.nodes[0].children[0].id;
+        let ch2 = project
+            .add_node(Some(act), None, Node::new(NodeKind::Chapter, "Chapter 2"))
+            .unwrap();
+        let between = project
+            .insert_after(ch1, Node::new(NodeKind::Chapter, "Between"))
+            .unwrap();
+        let ids: Vec<Ulid> = project.book.nodes[0]
+            .children
+            .iter()
+            .map(|node| node.id)
+            .collect();
+        assert_eq!(ids, vec![ch1, between, ch2]);
         fs::remove_dir_all(dir).ok();
     }
 

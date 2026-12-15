@@ -23,6 +23,64 @@ fn status_color(status: Status, theme: AppTheme) -> Hsla {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Front,
+    Manuscript,
+    Back,
+}
+
+/// A small group heading (`FRONT MATTER`, `MANUSCRIPT`, `BACK MATTER`) with a
+/// trailing plus that adds to that group.
+fn group_header(
+    label: &'static str,
+    group: Group,
+    theme: AppTheme,
+    top: bool,
+    cx: &mut Context<NuggetApp>,
+) -> AnyElement {
+    let key: u64 = match group {
+        Group::Front => 0,
+        Group::Manuscript => 1,
+        Group::Back => 2,
+    };
+    let plus = div()
+        .id(("binder-group-add", key))
+        .w(px(18.))
+        .h(px(18.))
+        .rounded(px(4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|this| this.bg(theme.hover_bg))
+        .on_click(cx.listener(move |app, event: &ClickEvent, _, cx| {
+            match group {
+                Group::Front | Group::Back => app.matter_picker_open = true,
+                Group::Manuscript => {
+                    app.context_menu = Some(ContextMenu {
+                        node: None,
+                        position: event.position(),
+                        allow_add: true,
+                    });
+                }
+            }
+            cx.notify();
+        }))
+        .child(icon(IconName::Plus, 13., theme.text_faint));
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .pl(px(10.))
+        .pr(px(6.))
+        .pt(px(if top { 2. } else { 10. }))
+        .pb(px(2.))
+        .child(section_label(label, theme.text_faint))
+        .child(plus)
+        .into_any_element()
+}
+
 pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
     let theme = app.theme;
     let Some(project) = app.project.as_ref() else {
@@ -61,32 +119,10 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
     };
 
     let header = div()
-        .flex()
-        .items_center()
-        .justify_between()
         .px(px(10.))
         .pt(px(2.))
-        .child(section_label(manuscript_label, theme.text_muted))
-        .child(
-            div()
-                .id("binder-new")
-                .w(px(22.))
-                .h(px(22.))
-                .rounded(px(6.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|this| this.bg(theme.hover_bg))
-                .on_click(cx.listener(|app, event: &ClickEvent, _, cx| {
-                    app.context_menu = Some(ContextMenu {
-                        node: None,
-                        position: event.position(),
-                    });
-                    cx.notify();
-                }))
-                .child(icon(IconName::Plus, 14., theme.text_muted)),
-        );
+        .pb(px(2.))
+        .child(section_label(manuscript_label, theme.text_muted));
 
     let mut list = div()
         .id("binder-tree")
@@ -99,8 +135,15 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
         .pt(px(2.));
 
     let mut any = false;
-    // Front and back matter get their own small group headings.
-    let mut last_group: Option<NodeKind> = None;
+    // The three groups get their own headings, each with an add button. They
+    // stay visible even when empty so front and back matter are reachable.
+    let mut last_group: Option<Group> = None;
+    let mut saw_manuscript = false;
+    let mut saw_back = false;
+    if query.is_empty() {
+        list = list.child(group_header("FRONT MATTER", Group::Front, theme, true, cx));
+        last_group = Some(Group::Front);
+    }
     for (index, (depth, node)) in project.outline().into_iter().enumerate() {
         if !query.is_empty() && !node.title.to_lowercase().contains(&query) {
             continue;
@@ -108,24 +151,50 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
         any = true;
         if depth == 0 && query.is_empty() {
             let group = match node.kind {
-                NodeKind::Front | NodeKind::Back => node.kind,
-                _ => NodeKind::Chapter,
+                NodeKind::Front => Group::Front,
+                NodeKind::Back => Group::Back,
+                _ => Group::Manuscript,
             };
             if last_group != Some(group) {
-                let label = match group {
-                    NodeKind::Front => Some("FRONT MATTER"),
-                    NodeKind::Back => Some("BACK MATTER"),
-                    _ if last_group.is_some() => Some(manuscript_label),
-                    _ => None,
-                };
-                if let Some(label) = label {
-                    list = list.child(
-                        div()
-                            .px(px(10.))
-                            .pt(px(if last_group.is_some() { 10. } else { 2. }))
-                            .pb(px(2.))
-                            .child(section_label(label, theme.text_faint)),
-                    );
+                // The manuscript heading always appears before a later group,
+                // even when the manuscript has no entries of its own.
+                if group != Group::Front && !saw_manuscript {
+                    list = list.child(group_header(
+                        manuscript_label,
+                        Group::Manuscript,
+                        theme,
+                        false,
+                        cx,
+                    ));
+                    saw_manuscript = true;
+                }
+                match group {
+                    // A unit stored after the back matter still gets a heading
+                    // instead of a second, empty "BACK MATTER".
+                    Group::Manuscript if last_group == Some(Group::Back) => {
+                        list = list.child(group_header(
+                            manuscript_label,
+                            Group::Manuscript,
+                            theme,
+                            false,
+                            cx,
+                        ));
+                    }
+                    Group::Back => {
+                        list =
+                            list.child(group_header("BACK MATTER", Group::Back, theme, false, cx));
+                        saw_back = true;
+                    }
+                    Group::Front => {
+                        list = list.child(group_header(
+                            "FRONT MATTER",
+                            Group::Front,
+                            theme,
+                            false,
+                            cx,
+                        ));
+                    }
+                    Group::Manuscript => {}
                 }
                 last_group = Some(group);
             }
@@ -216,12 +285,29 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
                         app.context_menu = Some(ContextMenu {
                             node: Some(id),
                             position: event.position(),
+                            allow_add: true,
                         });
                         cx.notify();
                     }))
                     .child(icon(IconName::Ellipsis, 13., theme.text_faint)),
             ),
         );
+    }
+
+    if query.is_empty() {
+        // Keep the later headings in place even when a group has no entries.
+        if !saw_manuscript {
+            list = list.child(group_header(
+                manuscript_label,
+                Group::Manuscript,
+                theme,
+                false,
+                cx,
+            ));
+        }
+        if !saw_back {
+            list = list.child(group_header("BACK MATTER", Group::Back, theme, false, cx));
+        }
     }
 
     if !any {
@@ -231,7 +317,11 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
                 .py(px(16.))
                 .text_size(px(12.))
                 .text_color(theme.text_muted)
-                .child("No matches"),
+                .child(if query.is_empty() {
+                    "Nothing here yet"
+                } else {
+                    "No matches"
+                }),
         );
     }
 

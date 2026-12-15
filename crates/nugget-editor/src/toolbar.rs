@@ -22,6 +22,7 @@ use nugget_doc::{BlockKind, EXPRESSION_TAGS, MarkKey, TagGroup};
 
 use crate::editor::{ChapterEditor, EditorEvent};
 use crate::style::EditorTheme;
+use crate::{Decoration, DecorationKind};
 
 /// A workspace entry the app can insert into the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +74,11 @@ pub struct EditorToolbar {
     /// The script template's elements, in menu order. Empty for books.
     script_elements: Vec<ScriptElement>,
     element_open: bool,
+    /// The find bar above the editor, and its matches in the body text.
+    search_open: bool,
+    search_input: gpui::Entity<InputState>,
+    search_hits: Vec<std::ops::Range<usize>>,
+    search_index: usize,
 }
 
 impl EditorToolbar {
@@ -87,6 +93,8 @@ impl EditorToolbar {
             cx.new(|cx| InputState::new(window, cx).placeholder("Text to show (optional)"));
         let image_caption_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Caption (optional)"));
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search this chapter"));
         cx.subscribe(&editor, |this: &mut Self, _, event: &EditorEvent, cx| {
             if matches!(event, EditorEvent::Changed | EditorEvent::SelectionChanged) {
                 if this.link_open
@@ -104,6 +112,12 @@ impl EditorToolbar {
                 // Selection changes must refresh the active block and mark
                 // states even when the document did not change.
                 cx.notify();
+                // A new document (or an outside edit) invalidates the hits.
+                if matches!(event, EditorEvent::Changed) && this.search_open {
+                    this.search_open = false;
+                    this.search_hits.clear();
+                    this.search_index = 0;
+                }
             }
         })
         .detach();
@@ -147,6 +161,16 @@ impl EditorToolbar {
             },
         )
         .detach();
+        cx.subscribe_in(
+            &search_input,
+            window,
+            |this: &mut Self, _, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => this.refresh_search(cx),
+                InputEvent::PressEnter { shift, .. } => this.step_search(*shift, cx),
+                _ => {}
+            },
+        )
+        .detach();
         Self {
             editor,
             link_open: false,
@@ -166,6 +190,10 @@ impl EditorToolbar {
             insert_kinds: Vec::new(),
             script_elements: Vec::new(),
             element_open: false,
+            search_open: false,
+            search_input,
+            search_hits: Vec::new(),
+            search_index: 0,
         }
     }
 
@@ -189,6 +217,7 @@ impl EditorToolbar {
     }
 
     fn request_insert(&mut self, kind: InsertKind, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.close_search_if_open(cx);
         self.link_open = false;
         self.list_open = false;
         self.image_open = false;
@@ -208,6 +237,7 @@ impl EditorToolbar {
     }
 
     fn toggle_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_search_if_open(cx);
         self.link_open = false;
         self.list_open = false;
         self.tags_open = false;
@@ -329,6 +359,7 @@ impl EditorToolbar {
     }
 
     fn toggle_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_search_if_open(cx);
         self.list_open = false;
         self.image_open = false;
         self.tags_open = false;
@@ -377,12 +408,14 @@ impl EditorToolbar {
         self.tags_more = false;
         self.link_error = None;
         self.image_error = None;
+        self.close_search_if_open(cx);
         let editor = self.editor.clone();
         editor.update(cx, |editor, cx| editor.focus(window, cx));
         cx.notify();
     }
 
     fn toggle_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_search_if_open(cx);
         self.link_open = false;
         self.image_open = false;
         self.tags_open = false;
@@ -394,6 +427,7 @@ impl EditorToolbar {
     }
 
     fn toggle_elements(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_search_if_open(cx);
         self.link_open = false;
         self.list_open = false;
         self.image_open = false;
@@ -405,6 +439,7 @@ impl EditorToolbar {
     }
 
     fn toggle_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_search_if_open(cx);
         self.link_open = false;
         self.list_open = false;
         self.image_open = false;
@@ -414,6 +449,121 @@ impl EditorToolbar {
         let editor = self.editor.clone();
         editor.update(cx, |editor, cx| editor.focus(window, cx));
         cx.notify();
+    }
+
+    pub fn search_is_open(&self) -> bool {
+        self.search_open
+    }
+
+    /// Opens the find bar, or focuses it when it is already open.
+    pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            let handle = self.search_input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            cx.notify();
+        } else {
+            self.toggle_search(window, cx);
+        }
+    }
+
+    fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            self.close_search(window, cx);
+            return;
+        }
+        self.link_open = false;
+        self.list_open = false;
+        self.image_open = false;
+        self.tags_open = false;
+        self.element_open = false;
+        self.search_open = true;
+        self.search_hits.clear();
+        self.search_index = 0;
+        self.refresh_search(cx);
+        let handle = self.search_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    pub fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_search_if_open(cx);
+        let editor = self.editor.clone();
+        editor.update(cx, |editor, cx| editor.focus(window, cx));
+        cx.notify();
+    }
+
+    fn close_search_if_open(&mut self, cx: &mut Context<Self>) {
+        if !self.search_open {
+            return;
+        }
+        self.search_open = false;
+        self.search_hits.clear();
+        self.search_index = 0;
+        let editor = self.editor.clone();
+        editor.update(cx, |editor, cx| editor.set_highlights(Vec::new(), cx));
+    }
+
+    /// Re-runs the query over the open chapter and highlights every hit.
+    fn refresh_search(&mut self, cx: &mut Context<Self>) {
+        if !self.search_open {
+            return;
+        }
+        let query = self.search_input.read(cx).text().to_string();
+        self.search_hits = if query.trim().is_empty() {
+            Vec::new()
+        } else {
+            self.editor.read(cx).find_matches(&query)
+        };
+        self.search_index = 0;
+        if self.search_hits.is_empty() {
+            let editor = self.editor.clone();
+            editor.update(cx, |editor, cx| editor.set_highlights(Vec::new(), cx));
+        } else {
+            self.show_match(cx);
+        }
+        cx.notify();
+    }
+
+    /// Moves to the next (or previous) hit, wrapping at the ends.
+    fn step_search(&mut self, back: bool, cx: &mut Context<Self>) {
+        if self.search_hits.is_empty() {
+            return;
+        }
+        let len = self.search_hits.len();
+        self.search_index = if back {
+            (self.search_index + len - 1) % len
+        } else {
+            (self.search_index + 1) % len
+        };
+        self.show_match(cx);
+        cx.notify();
+    }
+
+    fn show_match(&mut self, cx: &mut Context<Self>) {
+        let Some(range) = self.search_hits.get(self.search_index).cloned() else {
+            return;
+        };
+        let theme = self.editor.read(cx).style().theme.clone();
+        let current = theme.accent.opacity(0.45);
+        let other = theme.accent.opacity(0.18);
+        let decorations: Vec<Decoration> = self
+            .search_hits
+            .iter()
+            .enumerate()
+            .map(|(index, hit)| Decoration {
+                range: hit.clone(),
+                kind: DecorationKind::Highlight(if index == self.search_index {
+                    current
+                } else {
+                    other
+                }),
+            })
+            .collect();
+        let editor = self.editor.clone();
+        editor.update(cx, |editor, cx| {
+            editor.set_highlights(decorations, cx);
+            editor.set_selection(range, cx);
+        });
     }
 
     fn insert_tag(&mut self, name: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -540,6 +690,14 @@ impl Render for EditorToolbar {
                     &theme,
                     cx,
                     |toolbar, window, cx| toolbar.toggle_tags(window, cx),
+                ))
+                .child(toolbar_button(
+                    "tb-find",
+                    IconName::Search,
+                    self.search_open,
+                    &theme,
+                    cx,
+                    |toolbar, window, cx| toolbar.toggle_search(window, cx),
                 ));
         } else {
             bar = bar
@@ -666,6 +824,14 @@ impl Render for EditorToolbar {
                     &theme,
                     cx,
                     |toolbar, window, cx| toolbar.toggle_tags(window, cx),
+                ))
+                .child(toolbar_button(
+                    "tb-find",
+                    IconName::Search,
+                    self.search_open,
+                    &theme,
+                    cx,
+                    |toolbar, window, cx| toolbar.toggle_search(window, cx),
                 ));
         }
 
@@ -691,7 +857,10 @@ impl Render for EditorToolbar {
         let mut root = div()
             .relative()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
+                if event.keystroke.key == "escape" && this.search_open {
+                    this.close_search(window, cx);
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape"
                     && (this.link_open
                         || this.list_open
                         || this.image_open
@@ -724,6 +893,9 @@ impl Render for EditorToolbar {
         }
         if self.tags_open {
             root = root.child(deferred(self.tags_popover(&theme, cx)).with_priority(1));
+        }
+        if self.search_open {
+            root = root.child(deferred(self.search_popover(&theme, cx)).with_priority(1));
         }
         root
     }
@@ -1179,6 +1351,66 @@ impl EditorToolbar {
             );
         }
         panel.into_any_element()
+    }
+
+    fn search_popover(&self, theme: &EditorTheme, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.search_input.read(cx).text().to_string();
+        let total = self.search_hits.len();
+        let status = if query.trim().is_empty() {
+            String::new()
+        } else if total == 0 {
+            "No matches".to_string()
+        } else {
+            format!("{} of {}", self.search_index + 1, total)
+        };
+        div()
+            .id("search-popover")
+            .occlude()
+            .absolute()
+            .top(px(34.))
+            .right(px(0.))
+            .w(px(280.))
+            .p(px(8.))
+            .rounded(px(9.))
+            .border_1()
+            .border_color(theme.quote_bar)
+            .bg(theme.background)
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(popover_input(&self.search_input, theme))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .px(px(2.))
+                            .text_size(px(11.))
+                            .text_color(theme.muted)
+                            .child(status),
+                    )
+                    .child(toolbar_button(
+                        "search-prev",
+                        IconName::ChevronUp,
+                        false,
+                        theme,
+                        cx,
+                        |toolbar, _window, cx| toolbar.step_search(true, cx),
+                    ))
+                    .child(toolbar_button(
+                        "search-next",
+                        IconName::ChevronDown,
+                        false,
+                        theme,
+                        cx,
+                        |toolbar, _window, cx| toolbar.step_search(false, cx),
+                    )),
+            )
+            .into_any_element()
     }
 }
 

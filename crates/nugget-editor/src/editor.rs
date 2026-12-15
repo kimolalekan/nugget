@@ -266,6 +266,8 @@ impl ChapterEditor {
         self.reversed = false;
         self.marked = None;
         self.layout = None;
+        // Search hits and AI highlights belong to the previous document.
+        self.extra_decorations.clear();
         self.goal_x = None;
         self.selected_image = None;
         self.hovered_ref = None;
@@ -528,6 +530,12 @@ impl ChapterEditor {
 
     pub fn word_count(&self) -> usize {
         self.doc.word_count()
+    }
+
+    /// Case-insensitive matches of `query` in the document's body text, as
+    /// byte ranges into [`ChapterDoc::text`]. Used by the toolbar's search.
+    pub fn find_matches(&self, query: &str) -> Vec<Range<usize>> {
+        match_ranges(&self.doc.text(), query)
     }
 
     /// Supplies printed page numbers for the open chapter. `None` clears them,
@@ -3518,9 +3526,66 @@ fn report<T>(result: Result<T, DocError>) -> Option<T> {
     }
 }
 
+/// Case-insensitive matches of `query` in `text`, as byte ranges into `text`.
+fn match_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
+    const MAX: usize = 1000;
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let needle = query.to_lowercase();
+    let (lower, map) = lowercase_with_map(text);
+    let mut hits = Vec::new();
+    let mut from = 0;
+    while from + needle.len() <= lower.len() {
+        let Some(at) = lower[from..].find(&needle) else {
+            break;
+        };
+        let start = from + at;
+        let end = start + needle.len();
+        let first = map[start];
+        let last = map[end - 1];
+        // Cover the whole original character that the match ends inside.
+        let width = text[last..].chars().next().map_or(0, char::len_utf8);
+        hits.push(first..last + width);
+        if hits.len() >= MAX {
+            break;
+        }
+        from = end;
+    }
+    hits
+}
+
+/// Lowercases `text` and remembers which original byte each output byte came
+/// from, so case-insensitive matches map back to document offsets.
+fn lowercase_with_map(text: &str) -> (String, Vec<usize>) {
+    let mut lower = String::with_capacity(text.len());
+    let mut map = Vec::with_capacity(text.len());
+    for (index, ch) in text.char_indices() {
+        for folded in ch.to_lowercase() {
+            let before = lower.len();
+            lower.push(folded);
+            for _ in before..lower.len() {
+                map.push(index);
+            }
+        }
+    }
+    (lower, map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_matches_ignore_case_and_keep_offsets() {
+        let text = "Why is the sky blue?\nWhy indeed.";
+        assert_eq!(match_ranges(text, "why"), vec![0..3, 21..24]);
+        assert_eq!(&text[21..24], "Why");
+        assert!(match_ranges(text, "   ").is_empty());
+        assert!(match_ranges(text, "").is_empty());
+        assert!(match_ranges(text, "absent").is_empty());
+    }
 
     #[test]
     fn conversion_toggles_all_selected_blocks() {

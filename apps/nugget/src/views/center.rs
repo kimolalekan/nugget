@@ -261,7 +261,7 @@ fn render_write(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement 
             .text_color(theme.text)
             .child(node.title.clone()),
     );
-    if !node.synopsis.is_empty() {
+    if node.kind.has_synopsis() && !node.synopsis.is_empty() {
         let italic = font_is_italic(&app.settings.typography.subtitle);
         let medium = font_is_medium(&app.settings.typography.subtitle);
         let mut subtitle = div()
