@@ -16,6 +16,7 @@
 
 mod ai_log;
 mod error;
+mod font_catalogue;
 mod matter;
 mod narration;
 mod notes;
@@ -27,6 +28,10 @@ mod template;
 
 pub use ai_log::{AiLog, AiLogEntry};
 pub use error::CoreError;
+pub use font_catalogue::{
+    CATALOGUE_URL, Catalogue, CatalogueFont, FontCategory, FontFiles, FontLicense, FontRole,
+    FontStyle, family_slug, files_from_map, is_static_ttf_url, preview_url_for, role_family,
+};
 pub use matter::{
     GeneratedPage, GeneratedPages, MATTER_FIELD, MatterChoice, MatterDefaults, MatterPage,
 };
@@ -35,7 +40,10 @@ pub use narration::{
     SyncMark, SyncUnit, fingerprint, sync_units,
 };
 pub use notes::{Codex, CodexEntry, CodexKind, IdeaBoard, IdeaEntry, WordDay, WordLog};
-pub use project::{Book, CreateOptions, Node, NodeKind, Project, Status, write_atomic};
+pub use project::{
+    Book, BookTypography, CreateOptions, FONT_MANIFEST, FONTS_DIR, Node, NodeKind, Project, Status,
+    write_atomic,
+};
 pub use publishing::{IsbnError, Publishing, copyright_lines, normalize_isbn};
 pub use search::{SearchHit, search};
 pub use snapshot::{SnapshotInfo, Snapshots};

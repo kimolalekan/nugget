@@ -3,62 +3,99 @@
 use docx_rs::{
     AlignmentType, BreakType, Docx, LineSpacing, Paragraph, Run, RunFonts, Style, StyleType,
 };
+use nugget_core::role_family;
 use nugget_doc::{Block, BlockKind, LINE_BREAK};
 
 use crate::error::ExportError;
 use crate::manuscript::{Manuscript, SectionKind};
 
-fn styles(doc: Docx) -> Docx {
-    let body = Style::new("Body", StyleType::Paragraph)
-        .name("Body Text")
-        .size(24)
-        .line_spacing(LineSpacing::new().after(120).line(360));
-    doc.add_style(body)
-        .add_style(
+fn run_fonts(family: Option<&str>) -> Option<RunFonts> {
+    family
+        .filter(|name| !name.is_empty())
+        .map(|name| RunFonts::new().ascii(name).hi_ansi(name))
+}
+
+fn apply_font(style: Style, family: Option<&str>) -> Style {
+    match run_fonts(family) {
+        Some(fonts) => style.fonts(fonts),
+        None => style,
+    }
+}
+
+fn styles(doc: Docx, typography: Option<&nugget_core::BookTypography>) -> Docx {
+    let body_family = typography.map(|t| role_family(&t.body));
+    let title_family = typography.map(|t| role_family(&t.title));
+    let subtitle_family = typography.map(|t| role_family(&t.subtitle));
+    let body = apply_font(
+        Style::new("Body", StyleType::Paragraph)
+            .name("Body Text")
+            .size(24)
+            .line_spacing(LineSpacing::new().after(120).line(360)),
+        body_family,
+    );
+    let mut doc = doc
+        .add_style(body)
+        .add_style(apply_font(
             Style::new("Title", StyleType::Paragraph)
                 .name("Title")
                 .size(52)
                 .bold(),
-        )
-        .add_style(
+            title_family,
+        ))
+        .add_style(apply_font(
             Style::new("Subtitle", StyleType::Paragraph)
                 .name("Subtitle")
                 .size(30)
                 .italic(),
-        )
-        .add_style(
+            subtitle_family,
+        ))
+        .add_style(apply_font(
             Style::new("Heading1", StyleType::Paragraph)
                 .name("Heading 1")
                 .size(36),
-        )
-        .add_style(
+            title_family,
+        ))
+        .add_style(apply_font(
             Style::new("Heading2", StyleType::Paragraph)
                 .name("Heading 2")
                 .size(28)
                 .italic(),
-        )
-        .add_style(
+            subtitle_family,
+        ))
+        .add_style(apply_font(
             Style::new("Heading3", StyleType::Paragraph)
                 .name("Heading 3")
                 .size(24)
                 .bold(),
-        )
-        .add_style(
+            body_family,
+        ))
+        .add_style(apply_font(
             Style::new("Quote", StyleType::Paragraph)
                 .name("Quote")
                 .size(24)
                 .italic(),
-        )
-        .add_style(
+            body_family,
+        ))
+        .add_style(apply_font(
             Style::new("Poem", StyleType::Paragraph)
                 .name("Poem Line")
                 .size(24),
-        )
+            body_family,
+        ));
+    if let Some(fonts) = run_fonts(body_family) {
+        doc = doc.default_fonts(fonts);
+    }
+    doc
 }
 
 /// Builds a DOCX file.
 pub fn to_docx(m: &Manuscript) -> Result<Vec<u8>, ExportError> {
-    let mut doc = styles(Docx::new());
+    let typography = if m.screenplay.is_some() {
+        None
+    } else {
+        m.typography.as_ref()
+    };
+    let mut doc = styles(Docx::new(), typography);
     doc = doc.add_paragraph(
         Paragraph::new()
             .style("Title")

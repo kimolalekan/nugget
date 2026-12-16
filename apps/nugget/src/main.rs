@@ -11,6 +11,7 @@ mod assistant;
 mod book_details;
 mod components;
 mod cover;
+mod font_library;
 mod fonts;
 mod keys;
 mod menus;
@@ -66,6 +67,7 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             fonts::install(cx);
+            font_library::load_into_gpui(cx);
             nugget_export::register_fonts(fonts::export_bytes());
             nugget_editor::init(cx);
             bind_app_keys(cx);

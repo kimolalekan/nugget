@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
-use nugget_core::{MatterPage, NodeKind, Project, copyright_lines};
+use nugget_core::{BookTypography, MatterPage, NodeKind, Project, copyright_lines};
 use nugget_doc::tags::{empty_without_tags, rewrite_block};
 use nugget_doc::{Block, BlockKind, TagExportMode};
 
 use crate::error::ExportError;
+use crate::fonts::FontAsset;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SectionKind {
@@ -72,6 +73,10 @@ pub struct Manuscript {
     pub copyright: Vec<String>,
     /// Set for screenplays, which have their own page layout.
     pub screenplay: Option<ScreenplayMeta>,
+    /// Font choices the book carries, when any role was set for it.
+    pub typography: Option<BookTypography>,
+    /// Font faces carried in the project's `fonts/` folder.
+    pub fonts: Vec<FontAsset>,
 }
 
 impl Manuscript {
@@ -158,6 +163,8 @@ impl Manuscript {
                 Vec::new()
             },
             screenplay,
+            typography: book.typography.clone(),
+            fonts: crate::fonts::load_project_fonts(project.root()),
         })
     }
 

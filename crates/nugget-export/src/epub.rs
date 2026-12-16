@@ -1,35 +1,75 @@
 //! EPUB 3 export: one XHTML file per chapter, a contents page and metadata.
 
 use epub_builder::{EpubBuilder, EpubContent, EpubVersion, ReferenceType, ZipLibrary};
+use nugget_core::{family_slug, role_family};
 use nugget_doc::convert::{blocks_to_html, escape_html};
 
 use crate::error::ExportError;
 use crate::manuscript::{Manuscript, SectionKind};
 
-const STYLESHEET: &str = r#"
-body { font-family: serif; line-height: 1.5; margin: 0 5%; }
-h1 { text-align: center; font-weight: normal; margin: 3em 0 1.5em; page-break-before: always; }
-h2 { text-align: center; font-style: italic; font-weight: normal; }
-p { margin: 0; text-indent: 1.2em; text-align: justify; }
-h1 + p, h2 + p, .scene-break + p, blockquote + p { text-indent: 0; }
-blockquote { margin: 1em 2em; font-style: italic; }
-blockquote.epigraph { margin-left: 30%; }
-.scene-break { text-align: center; margin: 1em 0; text-indent: 0; }
-.stanza { margin: 0 0 1em; }
-.stanza .line { text-indent: 0; text-align: left; white-space: pre-wrap; }
-.smallcaps { font-variant: small-caps; }
-.divider { text-align: center; margin-top: 35%; font-size: 1.6em; }
-.dedication { margin-top: 30%; text-align: center; font-style: italic; }
-.dedication p { text-indent: 0; text-align: center; }
-.copyright { text-indent: 0; text-align: left; font-size: 0.85em; }
-.sp-scene, .sp-character, .sp-transition, .sp-shot { text-transform: uppercase; text-indent: 0; }
-.sp-scene { margin-top: 1.5em; font-weight: bold; }
-.sp-character { margin: 1em 0 0 40%; }
-.sp-parenthetical { margin-left: 30%; text-indent: 0; }
-.sp-dialogue { margin: 0 20% 1em 18%; text-indent: 0; }
-.sp-transition { text-align: right; }
-.sp-action { text-indent: 0; margin-bottom: 1em; text-align: left; }
-"#;
+fn css_string(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn family_stack(family: Option<&str>, fallback: &str) -> String {
+    match family {
+        Some(family) if !family.is_empty() => {
+            format!("\"{}\", {fallback}", css_string(family))
+        }
+        _ => fallback.to_string(),
+    }
+}
+
+fn stylesheet(m: &Manuscript) -> String {
+    let mut out = String::new();
+    for asset in &m.fonts {
+        let file = format!(
+            "fonts/{}-{}.ttf",
+            family_slug(&asset.family),
+            asset.style.key()
+        );
+        out.push_str(&format!(
+            "@font-face {{ font-family: \"{}\"; src: url(\"{file}\"); font-weight: {}; font-style: {}; }}\n",
+            css_string(&asset.family),
+            asset.weight(),
+            if asset.is_italic() { "italic" } else { "normal" },
+        ));
+    }
+    let body = m.typography.as_ref().map(|typo| role_family(&typo.body));
+    let title = m.typography.as_ref().map(|typo| role_family(&typo.title));
+    let subtitle = m
+        .typography
+        .as_ref()
+        .map(|typo| role_family(&typo.subtitle));
+    out.push_str(&format!(
+        "body {{ font-family: {}; line-height: 1.5; margin: 0 5%; }}\n\
+         h1 {{ font-family: {}; text-align: center; font-weight: normal; margin: 3em 0 1.5em; page-break-before: always; }}\n\
+         h2 {{ font-family: {}; text-align: center; font-style: italic; font-weight: normal; }}\n\
+         p {{ margin: 0; text-indent: 1.2em; text-align: justify; }}\n\
+         h1 + p, h2 + p, .scene-break + p, blockquote + p {{ text-indent: 0; }}\n\
+         blockquote {{ margin: 1em 2em; font-style: italic; }}\n\
+         blockquote.epigraph {{ margin-left: 30%; }}\n\
+         .scene-break {{ text-align: center; margin: 1em 0; text-indent: 0; }}\n\
+         .stanza {{ margin: 0 0 1em; }}\n\
+         .stanza .line {{ text-indent: 0; text-align: left; white-space: pre-wrap; }}\n\
+         .smallcaps {{ font-variant: small-caps; }}\n\
+         .divider {{ text-align: center; margin-top: 35%; font-size: 1.6em; }}\n\
+         .dedication {{ margin-top: 30%; text-align: center; font-style: italic; }}\n\
+         .dedication p {{ text-indent: 0; text-align: center; }}\n\
+         .copyright {{ text-indent: 0; text-align: left; font-size: 0.85em; }}\n\
+         .sp-scene, .sp-character, .sp-transition, .sp-shot {{ text-transform: uppercase; text-indent: 0; }}\n\
+         .sp-scene {{ margin-top: 1.5em; font-weight: bold; }}\n\
+         .sp-character {{ margin: 1em 0 0 40%; }}\n\
+         .sp-parenthetical {{ margin-left: 30%; text-indent: 0; }}\n\
+         .sp-dialogue {{ margin: 0 20% 1em 18%; text-indent: 0; }}\n\
+         .sp-transition {{ text-align: right; }}\n\
+         .sp-action {{ text-indent: 0; margin-bottom: 1em; text-align: left; }}\n",
+        family_stack(body, "serif"),
+        family_stack(title, "serif"),
+        family_stack(subtitle, "serif"),
+    ));
+    out
+}
 
 fn page(title: &str, lang: &str, body: &str) -> String {
     format!(
@@ -53,7 +93,17 @@ pub fn to_epub(m: &Manuscript, cover: Option<(&[u8], &str)>) -> Result<Vec<u8>, 
     } else {
         m.language.clone()
     });
-    builder.stylesheet(STYLESHEET.as_bytes()).map_err(err)?;
+    for asset in &m.fonts {
+        let file = format!(
+            "fonts/{}-{}.ttf",
+            family_slug(&asset.family),
+            asset.style.key()
+        );
+        builder
+            .add_resource(file, asset.bytes.as_slice(), "font/ttf")
+            .map_err(err)?;
+    }
+    builder.stylesheet(stylesheet(m).as_bytes()).map_err(err)?;
     if let Some((bytes, mime)) = cover {
         builder
             .add_cover_image("cover.img", bytes, mime)

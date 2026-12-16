@@ -1,7 +1,9 @@
 /target
 /dist
+/_site
 *.nugget/
 .DS_Store
 
 # Generated cover previews from the cover_shots example
 docs/cover-shots/
+.env

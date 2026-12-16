@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, Image, ImageFormat,
-    InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Pixels, Point, Render,
-    SharedString, Styled, Subscription, Task, Window, WindowAppearance, div, point, px,
+    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Image,
+    ImageFormat, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Pixels, Point,
+    Render, SharedString, Styled, Subscription, Task, Window, WindowAppearance, div, point, px,
 };
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectGroup, SelectState};
@@ -23,8 +23,8 @@ use nugget_ai::{
     ProviderKind, RequestHandle,
 };
 use nugget_core::{
-    AiLog, AiLogEntry, Codex, CodexEntry, CodexKind, CreateOptions, IdeaBoard, IdeaEntry, Node,
-    NodeKind, Project, Snapshots, Status, Template, Ulid, WordLog,
+    AiLog, AiLogEntry, CatalogueFont, Codex, CodexEntry, CodexKind, CreateOptions, IdeaBoard,
+    IdeaEntry, Node, NodeKind, Project, Snapshots, Status, Template, Ulid, WordLog,
 };
 use nugget_doc::{ChapterDoc, Spelling, TagExportMode, convert};
 use nugget_editor::{
@@ -46,7 +46,7 @@ use crate::recent::{self, RecentProject};
 use crate::routes::{CenterTab, Route, SettingsSection};
 use crate::settings::{
     AppSettings, AppearanceMode, FontKind, Language, ModelOption, PreferredList, PreferredModel,
-    SyncTarget, TITLE_FONTS, ThemeName, font_family, fonts, provider_models,
+    SyncTarget, TITLE_FONTS, ThemeName, Typography, font_family, provider_models,
 };
 use crate::theme::AppTheme;
 use crate::util;
@@ -80,6 +80,20 @@ pub(crate) struct ContextMenu {
     pub node: Option<Ulid>,
     pub position: Point<Pixels>,
     pub allow_add: bool,
+}
+
+/// The open font dropdown on the Settings screen.
+#[derive(Clone, Copy)]
+pub(crate) struct FontMenu {
+    pub kind: FontKind,
+    pub anchor: Bounds<Pixels>,
+}
+
+/// The "More fonts…" modal.
+pub(crate) struct FontsModal {
+    pub kind: FontKind,
+    pub downloading: Option<String>,
+    pub errors: std::collections::BTreeMap<String, String>,
 }
 
 /// One saved cover image with the prompt and model that produced it.
@@ -371,7 +385,16 @@ pub struct NuggetApp {
     pub(crate) synopsis_input: Entity<TextareaState>,
     pub(crate) delete_target: Option<Ulid>,
     pub(crate) search_input: Entity<InputState>,
-    pub(crate) font_selects: [Entity<SelectState<Vec<String>>>; 4],
+    pub(crate) font_menu: Option<FontMenu>,
+    pub(crate) font_search_input: Entity<InputState>,
+    pub(crate) fonts_modal: Option<FontsModal>,
+    pub(crate) fonts_modal_search: Entity<InputState>,
+    pub(crate) fonts_modal_token: u64,
+    pub(crate) fonts_catalogue: Option<Vec<CatalogueFont>>,
+    pub(crate) fonts_catalogue_loading: bool,
+    pub(crate) fonts_catalogue_unavailable: bool,
+    pub(crate) fonts_catalogue_task: Option<Task<()>>,
+    pub(crate) font_download_task: Option<Task<()>>,
     pub(crate) theme_select: Entity<SelectState<Vec<&'static str>>>,
     pub(crate) language_select: Entity<SelectState<Vec<&'static str>>>,
     pub(crate) runtime: Rc<AiRuntime>,
@@ -655,26 +678,10 @@ impl NuggetApp {
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search book..."));
         let insert_picker_search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
-
-        let font_selects: [Entity<SelectState<Vec<String>>>; 4] = std::array::from_fn(|index| {
-            let kind = FontKind::ALL[index];
-            let current = kind.get(&settings.typography);
-            let mut options = fonts(kind)
-                .iter()
-                .map(|font| font.to_string())
-                .collect::<Vec<_>>();
-            let selected = match options.iter().position(|font| font == current) {
-                Some(index) => index,
-                None => {
-                    options.insert(0, current.to_string());
-                    0
-                }
-            };
-            cx.new(|cx| {
-                SelectState::new(options, Some(IndexPath::new(selected)), window, cx)
-                    .searchable(true)
-            })
-        });
+        let font_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search fonts"));
+        let fonts_modal_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search Google Fonts"));
 
         let theme_items = ThemeName::ALL
             .iter()
@@ -1014,19 +1021,17 @@ impl NuggetApp {
             },
         );
 
-        let font_subs: Vec<Subscription> = (0..FontKind::ALL.len())
-            .map(|index| {
-                let kind = FontKind::ALL[index];
-                cx.subscribe(
-                    &font_selects[index],
-                    move |this: &mut Self, _, event: &SelectEvent<Vec<String>>, cx| {
-                        if let SelectEvent::Confirm(Some(font)) = event {
-                            this.set_font(kind, font, cx);
-                        }
-                    },
-                )
-            })
-            .collect();
+        let font_search_sub = cx.subscribe(&font_search_input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let fonts_modal_search_sub =
+            cx.subscribe(&fonts_modal_search, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
 
         let mut subscriptions = vec![
             editor_sub,
@@ -1053,8 +1058,9 @@ impl NuggetApp {
             cover_blurb_sub,
             cover_bio_sub,
             cover_publisher_sub,
+            font_search_sub,
+            fonts_modal_search_sub,
         ];
-        subscriptions.extend(font_subs);
         subscriptions.push(cx.subscribe(
             &theme_select,
             |this: &mut Self, _, event: &SelectEvent<Vec<&'static str>>, cx| {
@@ -1190,7 +1196,16 @@ impl NuggetApp {
             synopsis_input,
             delete_target: None,
             search_input,
-            font_selects,
+            font_menu: None,
+            font_search_input,
+            fonts_modal: None,
+            fonts_modal_search,
+            fonts_modal_token: 0,
+            fonts_catalogue: None,
+            fonts_catalogue_loading: false,
+            fonts_catalogue_unavailable: false,
+            fonts_catalogue_task: None,
+            font_download_task: None,
             theme_select,
             language_select,
             runtime,
@@ -1276,7 +1291,7 @@ impl NuggetApp {
 
     pub(crate) fn open_project_object(
         &mut self,
-        project: Project,
+        mut project: Project,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1318,6 +1333,23 @@ impl NuggetApp {
         let (snapshot_label, snapshot_count) = snapshot_info(&project);
         let ai_today = ai_requests_today(&project);
 
+        crate::font_library::load_project_fonts(cx, project.root());
+        if let Some(book_typography) = project.book.typography.clone() {
+            self.settings.typography = Typography {
+                title: book_typography.title,
+                subtitle: book_typography.subtitle,
+                body: book_typography.body,
+                note: book_typography.note,
+            };
+            self.settings.save();
+        } else if !project.template.is_script()
+            && crate::font_library::typography_uses_downloaded(&self.settings.typography)
+        {
+            let typography = self.settings.typography.clone();
+            if let Err(err) = crate::font_library::sync_project_fonts(&mut project, &typography) {
+                tracing::error!("couldn't copy fonts into the book: {err}");
+            }
+        }
         let style = self.editor_style();
         let remove_paste_markers = self.settings.remove_paste_markers;
         let nonfiction = template_id == "nonfiction";
@@ -1461,6 +1493,10 @@ impl NuggetApp {
         self.delete_target = None;
         self.view_menu = None;
         self.format_menu = None;
+        self.font_menu = None;
+        if self.fonts_modal.take().is_some() {
+            self.fonts_modal_token = self.fonts_modal_token.wrapping_add(1);
+        }
         self.book_details_open = false;
         self.go_to_page = None;
         self.insert_picker = None;
@@ -5748,7 +5784,170 @@ impl NuggetApp {
     pub(crate) fn set_font(&mut self, kind: FontKind, font: &str, cx: &mut Context<Self>) {
         kind.set(&mut self.settings.typography, font);
         self.settings.save();
+        let typography = self.settings.typography.clone();
+        if let Some(project) = self.project.as_mut()
+            && !project.template.is_script()
+            && let Err(err) = crate::font_library::sync_project_fonts(project, &typography)
+        {
+            tracing::error!("couldn't copy fonts into the book: {err}");
+        }
         self.apply_editor_style(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_font_menu(
+        &mut self,
+        kind: FontKind,
+        anchor: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.font_menu = Some(FontMenu { kind, anchor });
+        self.font_search_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let handle = self.font_search_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_fonts_modal(
+        &mut self,
+        kind: FontKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.font_menu = None;
+        self.fonts_modal_token = self.fonts_modal_token.wrapping_add(1);
+        self.font_download_task = None;
+        self.fonts_modal = Some(FontsModal {
+            kind,
+            downloading: None,
+            errors: std::collections::BTreeMap::new(),
+        });
+        self.fonts_modal_search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let handle = self.fonts_modal_search.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        self.ensure_fonts_catalogue(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn close_fonts_modal(&mut self, cx: &mut Context<Self>) {
+        if self.fonts_modal.take().is_some() {
+            self.fonts_modal_token = self.fonts_modal_token.wrapping_add(1);
+            self.font_download_task = None;
+        }
+        cx.notify();
+    }
+
+    fn ensure_fonts_catalogue(&mut self, cx: &mut Context<Self>) {
+        if self.fonts_catalogue.is_some() || self.fonts_catalogue_loading {
+            return;
+        }
+        self.fonts_catalogue_loading = true;
+        self.fonts_catalogue_unavailable = false;
+        self.fonts_catalogue_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::font_library::load_catalogue() })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.fonts_catalogue_loading = false;
+                match result {
+                    Some(catalogue) => {
+                        app.fonts_catalogue = Some(catalogue.fonts);
+                        app.fonts_catalogue_unavailable = false;
+                    }
+                    None => {
+                        app.fonts_catalogue_unavailable = true;
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn use_downloaded_font(
+        &mut self,
+        kind: FontKind,
+        family: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let label = kind.downloaded_label(family);
+        self.font_menu = None;
+        self.close_fonts_modal(cx);
+        self.set_font(kind, &label, cx);
+    }
+
+    pub(crate) fn download_font(&mut self, family: &str, kind: FontKind, cx: &mut Context<Self>) {
+        let Some(entry) = self
+            .fonts_catalogue
+            .as_ref()
+            .and_then(|fonts| {
+                fonts
+                    .iter()
+                    .find(|font| font.family.eq_ignore_ascii_case(family))
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let Some(modal) = self.fonts_modal.as_mut() else {
+            return;
+        };
+        if modal.downloading.is_some() {
+            return;
+        }
+        modal.errors.remove(&entry.family);
+        modal.downloading = Some(entry.family.clone());
+        let token = self.fonts_modal_token;
+        let family_key = entry.family.clone();
+        let entry_ui = entry.clone();
+        self.font_download_task = Some(cx.spawn(async move |this, cx| {
+            let entry_task = entry.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let files = crate::font_library::download_family(&entry_task)?;
+                    Ok::<_, String>(files)
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.fonts_modal_token != token {
+                    return;
+                }
+                let installed = match result {
+                    Ok(files) => crate::font_library::install_library_font(&entry_ui, files),
+                    Err(err) => Err(err),
+                };
+                match installed {
+                    Ok((library_font, bytes)) => {
+                        let batch: Vec<std::borrow::Cow<'static, [u8]>> =
+                            bytes.into_iter().map(std::borrow::Cow::Owned).collect();
+                        if !batch.is_empty()
+                            && let Err(err) = cx.text_system().add_fonts(batch)
+                        {
+                            tracing::error!("couldn't load downloaded font: {err}");
+                        }
+                        crate::font_library::mark_family_loaded(&library_font.meta.family);
+                        app.fonts_modal = None;
+                        app.fonts_modal_token = app.fonts_modal_token.wrapping_add(1);
+                        let label = kind.downloaded_label(&library_font.meta.family);
+                        app.set_font(kind, &label, cx);
+                    }
+                    Err(_) => {
+                        if let Some(modal) = app.fonts_modal.as_mut() {
+                            modal.downloading = None;
+                            modal
+                                .errors
+                                .insert(family_key, "Couldn't download, try again".into());
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
@@ -5858,6 +6057,15 @@ impl NuggetApp {
     }
 
     pub(crate) fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fonts_modal.is_some() {
+            self.close_fonts_modal(cx);
+            return;
+        }
+        if self.font_menu.is_some() {
+            self.font_menu = None;
+            cx.notify();
+            return;
+        }
         if self.matter_picker_open {
             self.matter_picker_open = false;
             cx.notify();

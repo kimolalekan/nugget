@@ -10,6 +10,7 @@ mod cover_layout;
 mod docx;
 mod epub;
 mod error;
+pub mod fonts;
 mod import;
 mod manuscript;
 mod markdown;
@@ -35,6 +36,7 @@ pub use cover_layout::{
 pub use docx::to_docx;
 pub use epub::to_epub;
 pub use error::ExportError;
+pub use fonts::FontAsset;
 pub use import::{ImportKind, Imported, read_import};
 pub use manuscript::{Manuscript, ScreenplayMeta, Section, SectionKind};
 pub use markdown::to_markdown;

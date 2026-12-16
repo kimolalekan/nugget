@@ -4,6 +4,10 @@
 //! - `bundle`      build a release `Nugget.app` in `dist/` (macOS)
 //! - `dmg`         build the app, then `dist/Nugget-<version>-<arch>.dmg` (macOS)
 //! - `icon`        write `dist/Nugget.icns` from the app icon SVG (any OS)
+//! - `fonts-catalogue`  write `dist/fonts.json` from the Google Fonts API
+//!
+//! `fonts-catalogue` takes `--out <path>` and reads `GOOGLE_FONTS_API_KEY`
+//! from the environment or a `.env` file at the repository root.
 //!
 //! `bundle` and `dmg` take:
 //!
@@ -25,6 +29,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
+
+mod fonts_catalogue;
 
 /// Crates that must never depend on the UI toolkit.
 const UI_FREE: [&str; 6] = [
@@ -56,9 +62,13 @@ fn main() -> Result<()> {
             println!("Wrote {}", path.display());
             Ok(())
         }
+        "fonts-catalogue" => {
+            let out = fonts_catalogue_out(&rest)?;
+            fonts_catalogue::build(&root(), &out)
+        }
         _ => {
             eprintln!(
-                "usage: cargo xtask <check-deps|bundle|dmg|icon> [--universal] [--target <triple>] [--version <x.y.z>]"
+                "usage: cargo xtask <check-deps|bundle|dmg|icon|fonts-catalogue> [--out <path>] [--universal] [--target <triple>] [--version <x.y.z>]"
             );
             Ok(())
         }
@@ -92,6 +102,21 @@ fn check_deps() -> Result<()> {
         bail!("dependency rules broken");
     }
     Ok(())
+}
+
+fn fonts_catalogue_out(args: &[String]) -> Result<PathBuf> {
+    let mut out = root().join("dist").join("fonts.json");
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--out" => {
+                let path = iter.next().context("--out needs a path")?;
+                out = PathBuf::from(path);
+            }
+            other => bail!("unknown option {other}"),
+        }
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------- options

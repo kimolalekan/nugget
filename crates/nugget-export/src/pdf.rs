@@ -5,7 +5,7 @@
 use std::path::{Component, PathBuf};
 use std::sync::OnceLock;
 
-use nugget_core::ExportDefaults;
+use nugget_core::{BookTypography, ExportDefaults, role_family};
 use nugget_doc::{Block, BlockKind, LINE_BREAK, Marks};
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Label};
@@ -63,7 +63,7 @@ impl PdfOptions {
 
 /// Typesets the manuscript and returns PDF bytes.
 pub fn to_pdf(m: &Manuscript, options: &PdfOptions) -> Result<Vec<u8>, ExportError> {
-    let world = BookWorld::new(source_for(m, options), m.root.clone());
+    let world = BookWorld::new(source_for(m, options), m.root.clone(), &m.fonts);
     let document: PagedDocument = typst::compile(&world)
         .output
         .map_err(|errs| ExportError::Typeset(join_errors(&errs)))?;
@@ -73,7 +73,7 @@ pub fn to_pdf(m: &Manuscript, options: &PdfOptions) -> Result<Vec<u8>, ExportErr
 
 /// Typesets the manuscript and returns the number of printed pages.
 pub fn manuscript_page_count(m: &Manuscript, options: &PdfOptions) -> Result<usize, ExportError> {
-    let world = BookWorld::new(source_for(m, options), m.root.clone());
+    let world = BookWorld::new(source_for(m, options), m.root.clone(), &m.fonts);
     let document: PagedDocument = typst::compile(&world)
         .output
         .map_err(|errs| ExportError::Typeset(join_errors(&errs)))?;
@@ -116,7 +116,7 @@ pub fn manuscript_pagination(
     m: &Manuscript,
     options: &PdfOptions,
 ) -> Result<ManuscriptPagination, ExportError> {
-    let world = BookWorld::new(source_for(m, options), m.root.clone());
+    let world = BookWorld::new(source_for(m, options), m.root.clone(), &m.fonts);
     let document: PagedDocument = typst::compile(&world)
         .output
         .map_err(|errs| ExportError::Typeset(join_errors(&errs)))?;
@@ -223,8 +223,16 @@ fn join_errors(errs: &[typst::diag::SourceDiagnostic]) -> String {
 /// The Typst source for the whole book. Useful for debugging layouts.
 pub fn to_typst_source(m: &Manuscript, o: &PdfOptions) -> String {
     let (w, h) = o.trim;
-    let fonts = o
-        .fonts
+    let mut families: Vec<String> = Vec::new();
+    if let Some(typography) = m.typography.as_ref() {
+        families.push(role_family(&typography.body).to_string());
+    }
+    for family in &o.fonts {
+        if !families.iter().any(|existing| existing == family) {
+            families.push(family.clone());
+        }
+    }
+    let fonts = families
         .iter()
         .map(|f| typst_str(f))
         .collect::<Vec<_>>()
@@ -246,9 +254,10 @@ pub fn to_typst_source(m: &Manuscript, o: &PdfOptions) -> String {
         "modern" => ("1.2in", "22pt"),
         _ => ("1.8in", "18pt"),
     };
+    let (title_font, subtitle_font) = heading_fonts(m.typography.as_ref());
     out.push_str(&format!(
-        "#show heading.where(level: 1): it => {{ pagebreak(weak: true); v({gap}); align(center, text(size: {size}, weight: \"regular\", it.body)); v(0.5in) }}\n\
-         #show heading.where(level: 2): it => {{ v(0.8em); align(center, text(size: 12pt, style: \"italic\", it.body)); v(0.4em) }}\n\
+        "#show heading.where(level: 1): it => {{ pagebreak(weak: true); v({gap}); align(center, text(size: {size}, weight: \"regular\", {title_font}it.body)); v(0.5in) }}\n\
+         #show heading.where(level: 2): it => {{ v(0.8em); align(center, text(size: 12pt, style: \"italic\", {subtitle_font}it.body)); v(0.4em) }}\n\
          #show heading.where(level: 3): it => {{ v(0.6em); text(weight: \"bold\", it.body); v(0.2em) }}\n"
     ));
 
@@ -685,6 +694,15 @@ pub(crate) fn typst_str(text: &str) -> String {
 
 // --------------------------------------------------------------- the world
 
+fn heading_fonts(typography: Option<&BookTypography>) -> (String, String) {
+    let Some(typography) = typography else {
+        return (String::new(), String::new());
+    };
+    let title = format!("font: {}, ", typst_str(role_family(&typography.title)));
+    let subtitle = format!("font: {}, ", typst_str(role_family(&typography.subtitle)));
+    (title, subtitle)
+}
+
 static EXTRA_FONTS: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
 
 /// Registers font files (the app's bundled families) with the Typst world.
@@ -693,37 +711,93 @@ pub fn register_fonts(fonts: Vec<Vec<u8>>) {
     let _ = EXTRA_FONTS.set(fonts);
 }
 
-pub(crate) fn fonts() -> &'static FontStore {
-    static FONTS: OnceLock<FontStore> = OnceLock::new();
-    FONTS.get_or_init(|| {
-        let mut store = FontStore::new();
-        store.extend(typst_kit::fonts::embedded());
+/// The font entries shared by every Typst compile: Typst's embedded fonts,
+/// the app's bundled families and the system's fonts. Scanning system fonts
+/// once keeps per-compile stores cheap.
+enum BaseFont {
+    Loaded(Font, typst::text::FontInfo),
+    Path(PathBuf, u32, typst::text::FontInfo),
+}
+
+fn base_fonts() -> &'static [BaseFont] {
+    static BASE: OnceLock<Vec<BaseFont>> = OnceLock::new();
+    BASE.get_or_init(|| {
+        let mut entries = Vec::new();
+        for (font, info) in typst_kit::fonts::embedded() {
+            entries.push(BaseFont::Loaded(font, info));
+        }
         if let Some(extra) = EXTRA_FONTS.get() {
             for bytes in extra {
                 for font in Font::iter(Bytes::new(bytes.clone())) {
                     let info = font.info().clone();
-                    store.push((font, info));
+                    entries.push(BaseFont::Loaded(font, info));
                 }
             }
         }
-        store.extend(typst_kit::fonts::system());
-        store
+        for (path, info) in typst_kit::fonts::system() {
+            entries.push(BaseFont::Path(path.path, path.index, info));
+        }
+        entries
     })
+}
+
+fn push_font_bytes(store: &mut FontStore, bytes: &[u8]) {
+    for font in Font::iter(Bytes::new(bytes.to_vec())) {
+        let info = font.info().clone();
+        store.push((font, info));
+    }
+}
+
+fn base_store() -> FontStore {
+    let mut store = FontStore::new();
+    for entry in base_fonts() {
+        match entry {
+            BaseFont::Loaded(font, info) => store.push((font.clone(), info.clone())),
+            BaseFont::Path(path, index, info) => store.push((
+                typst_kit::fonts::FontPath {
+                    path: path.clone(),
+                    index: *index,
+                },
+                info.clone(),
+            )),
+        }
+    }
+    store
+}
+
+pub(crate) fn fonts() -> &'static FontStore {
+    static FONTS: OnceLock<FontStore> = OnceLock::new();
+    FONTS.get_or_init(base_store)
 }
 
 struct BookWorld {
     library: LazyHash<Library>,
     source: Source,
     root: Option<PathBuf>,
+    fonts: Option<FontStore>,
 }
 
 impl BookWorld {
-    fn new(text: String, root: Option<PathBuf>) -> Self {
+    fn new(text: String, root: Option<PathBuf>, extra: &[crate::fonts::FontAsset]) -> Self {
+        let fonts = if extra.is_empty() {
+            None
+        } else {
+            let mut store = base_store();
+            for asset in extra {
+                push_font_bytes(&mut store, &asset.bytes);
+            }
+            Some(store)
+        };
         Self {
             library: LazyHash::new(Library::default()),
             source: Source::detached(text),
             root,
+            fonts,
         }
+    }
+
+    fn store(&self) -> &FontStore {
+        self.fonts.as_ref().unwrap_or_else(|| fonts())
     }
 }
 
@@ -733,7 +807,7 @@ impl World for BookWorld {
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
-        fonts().book()
+        self.store().book()
     }
 
     fn main(&self) -> FileId {
@@ -772,7 +846,7 @@ impl World for BookWorld {
     }
 
     fn font(&self, index: usize) -> Option<Font> {
-        fonts().font(index)
+        self.store().font(index)
     }
 
     fn today(&self, _offset: Option<typst::foundations::Duration>) -> Option<Datetime> {

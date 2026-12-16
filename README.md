@@ -102,8 +102,8 @@ crates/nugget-export PDF via Typst, EPUB 3, DOCX, Markdown, cover geometry (libr
 crates/nugget-research  research library, CSL-JSON (Zotero) import, citations
 crates/nugget-platform  spellcheck (NSSpellChecker), Keychain, test fakes
 templates/           non-fiction, fiction, poem, screenplay and audio & video templates (data, not code)
-xtask/               cargo xtask check-deps | bundle | dmg | icon
-.github/workflows/   tests, universal disk image, releases on tags
+xtask/               cargo xtask check-deps | bundle | dmg | icon | fonts-catalogue
+.github/workflows/   tests, universal disk image, releases on tags, weekly fonts catalogue
 ```
 
 ### How the document model works

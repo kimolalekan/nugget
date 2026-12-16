@@ -1,8 +1,11 @@
 //! The Settings screen: a section rail on the left and one panel on the right.
 
+use std::sync::{LazyLock, Mutex};
+
+use gpui::base::ElementExt as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, Bounds, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, point, px, rgb, size,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::select::Select;
@@ -15,6 +18,10 @@ use crate::settings::{
     AppearanceMode, FontKind, SyncTarget, font_family, font_is_italic, font_is_medium,
 };
 use crate::theme::AppTheme;
+
+/// Bounds of the four font triggers, kept for the dropdown's anchor.
+static FONT_TRIGGER_BOUNDS: LazyLock<Mutex<[Option<Bounds<Pixels>>; 4]>> =
+    LazyLock::new(|| Mutex::new([None, None, None, None]));
 
 pub fn render(
     app: &mut NuggetApp,
@@ -215,7 +222,7 @@ fn section_content(
     match section {
         SettingsSection::General => general(app, cx),
         SettingsSection::Appearance => appearance(app, cx),
-        SettingsSection::Editor => editor_settings(app),
+        SettingsSection::Editor => editor_settings(app, cx),
         SettingsSection::Shortcuts => shortcuts(app.theme),
         SettingsSection::Providers => div().into_any_element(),
         SettingsSection::ReadAloud => super::narration::read_aloud_settings(app, cx),
@@ -711,7 +718,7 @@ fn swatch(color: gpui::Hsla, theme: AppTheme) -> AnyElement {
         .into_any_element()
 }
 
-fn editor_settings(app: &mut NuggetApp) -> AnyElement {
+fn editor_settings(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
     let theme = app.theme;
     let books = recent::library_count();
     let chapters = app
@@ -734,7 +741,7 @@ fn editor_settings(app: &mut NuggetApp) -> AnyElement {
 
     let mut fonts = div().flex().flex_col().gap(px(8.));
     for (index, kind) in FontKind::ALL.iter().enumerate() {
-        fonts = fonts.child(font_row(index, *kind, app, theme));
+        fonts = fonts.child(font_row(index, *kind, app, theme, cx));
     }
 
     let fonts_card = card(theme)
@@ -830,7 +837,56 @@ fn stat(label: &'static str, value: String, theme: AppTheme) -> AnyElement {
         .into_any_element()
 }
 
-fn font_row(index: usize, kind: FontKind, app: &NuggetApp, theme: AppTheme) -> AnyElement {
+fn font_row(
+    index: usize,
+    kind: FontKind,
+    app: &NuggetApp,
+    theme: AppTheme,
+    cx: &mut Context<NuggetApp>,
+) -> AnyElement {
+    let current = kind.get(&app.settings.typography).to_string();
+    let trigger = div()
+        .id(("font-trigger", index))
+        .w(px(200.))
+        .h(px(32.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .px(px(10.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.field_bg)
+        .cursor_pointer()
+        .hover(|this| this.bg(theme.hover_bg))
+        .on_prepaint(move |bounds, _, _| {
+            if let Ok(mut guard) = FONT_TRIGGER_BOUNDS.lock() {
+                guard[index] = Some(bounds);
+            }
+        })
+        .on_click(cx.listener(move |app, _, window, cx| {
+            let anchor = FONT_TRIGGER_BOUNDS
+                .lock()
+                .ok()
+                .and_then(|guard| guard[index])
+                .unwrap_or_else(|| Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: size(px(200.), px(32.)),
+                });
+            app.open_font_menu(kind, anchor, window, cx);
+        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(theme.text)
+                .child(current),
+        )
+        .child(icon(IconName::ChevronDown, 14., theme.text_muted));
+
     div()
         .flex()
         .items_center()
@@ -856,13 +912,7 @@ fn font_row(index: usize, kind: FontKind, app: &NuggetApp, theme: AppTheme) -> A
                         .child(kind.description()),
                 ),
         )
-        .child(
-            div().w(px(200.)).h(px(32.)).child(
-                Select::new(&app.font_selects[index])
-                    .w(px(200.))
-                    .search_placeholder("Search fonts"),
-            ),
-        )
+        .child(trigger)
         .into_any_element()
 }
 

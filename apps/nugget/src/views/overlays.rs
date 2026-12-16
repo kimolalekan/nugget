@@ -2,15 +2,18 @@
 //! context menu, rename and delete confirmations, note editors, daily progress
 //! and manuscript export.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    Anchor, AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, StatefulInteractiveElement, Styled, StyledImage, Window, anchored, deferred,
     div, img, point, px, rgba,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{Sizable, Size};
 use nugget_ai::prompts::Action;
 use nugget_ai::{provider_order, tag_for_provider};
 use nugget_core::{Node, NodeKind, Status};
@@ -30,6 +33,12 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<NuggetApp>,
 ) -> Option<AnyElement> {
+    if app.fonts_modal.is_some() {
+        return fonts_modal(app, cx);
+    }
+    if app.font_menu.is_some() {
+        return font_menu_overlay(app, cx);
+    }
     if app.voice_confirm.is_some() {
         return super::narration::cost_dialog(app, cx);
     }
@@ -1470,6 +1479,10 @@ fn backdrop(panel: AnyElement, cx: &mut Context<NuggetApp>) -> AnyElement {
             app.delete_book_open = false;
             app.progress_open = false;
             app.export_open = false;
+            app.font_menu = None;
+            if app.fonts_modal.take().is_some() {
+                app.fonts_modal_token = app.fonts_modal_token.wrapping_add(1);
+            }
             cx.notify();
         }))
         .child(
@@ -2555,6 +2568,458 @@ fn picker_row(
                 ),
         )
         .into_any_element()
+}
+
+fn font_menu_overlay(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyElement> {
+    let menu = app.font_menu?;
+    let theme = app.theme;
+    let kind = menu.kind;
+    let query = app.font_search_input.read(cx).text().to_string();
+    let query = query.trim().to_lowercase();
+    let current = kind.get(&app.settings.typography).to_string();
+
+    let more = div()
+        .id("font-menu-more")
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(6.))
+        .text_size(px(12.5))
+        .text_color(theme.text)
+        .cursor_pointer()
+        .hover(|this| this.bg(theme.hover_bg))
+        .on_click(cx.listener(move |app, _, window, cx| {
+            cx.stop_propagation();
+            app.open_fonts_modal(kind, window, cx);
+        }))
+        .child(icon(IconName::Plus, 14., theme.text_muted))
+        .child("More fonts…");
+
+    let search = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(8.))
+        .py(px(5.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.field_bg)
+        .child(icon(IconName::Search, 14., theme.text_muted))
+        .child(
+            Input::new(&app.font_search_input)
+                .appearance(false)
+                .bordered(false)
+                .w_full()
+                .text_size(px(12.5)),
+        );
+
+    let mut list = div()
+        .id("font-menu-list")
+        .max_h(px(300.))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(2.));
+
+    let bundled: Vec<&str> = crate::settings::fonts(kind)
+        .iter()
+        .copied()
+        .filter(|font| query.is_empty() || font.to_lowercase().contains(&query))
+        .collect();
+    for (ix, font) in bundled.iter().enumerate() {
+        let label = font.to_string();
+        let selected = current == label;
+        let click_label = label.clone();
+        let mut row = div()
+            .id(("font-bundled", ix))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .text_size(px(12.5))
+            .text_color(theme.text)
+            .cursor_pointer()
+            .hover(|this| this.bg(theme.hover_bg))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.font_menu = None;
+                app.set_font(kind, &click_label, cx);
+                cx.notify();
+            }))
+            .child(div().flex_1().min_w_0().truncate().child(label));
+        if selected {
+            row = row
+                .bg(theme.selected_bg)
+                .child(icon(IconName::Check, 14., theme.accent));
+        }
+        list = list.child(row);
+    }
+
+    let added: Vec<crate::font_library::LibraryFont> = crate::font_library::for_role(kind.role())
+        .into_iter()
+        .filter(|font| query.is_empty() || font.meta.family.to_lowercase().contains(&query))
+        .collect();
+    if !added.is_empty() {
+        list = list.child(
+            div()
+                .px(px(10.))
+                .pt(px(5.))
+                .pb(px(2.))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_faint)
+                .child("Added"),
+        );
+        for (ix, font) in added.iter().enumerate() {
+            let family = font.meta.family.clone();
+            let label = kind.downloaded_label(&family);
+            let selected = current == label;
+            let click_family = family.clone();
+            let mut row = div()
+                .id(("font-added", ix))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .text_size(px(12.5))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .hover(|this| this.bg(theme.hover_bg))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.font_menu = None;
+                    let label = kind.downloaded_label(&click_family);
+                    app.set_font(kind, &label, cx);
+                    cx.notify();
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(label));
+            if selected {
+                row = row
+                    .bg(theme.selected_bg)
+                    .child(icon(IconName::Check, 14., theme.accent));
+            }
+            list = list.child(row);
+        }
+    }
+
+    if bundled.is_empty() && added.is_empty() {
+        list = list.child(
+            div()
+                .px(px(10.))
+                .py(px(8.))
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child("No fonts found"),
+        );
+    }
+
+    let panel = div()
+        .id("font-menu-panel")
+        .w(px(260.))
+        .p(px(6.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.card_bg)
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+        .child(search)
+        .child(more)
+        .child(list);
+
+    Some(
+        div()
+            .id("font-menu-layer")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.font_menu = None;
+                cx.notify();
+            }))
+            .child(deferred(
+                anchored()
+                    .snap_to_window()
+                    .anchor(Anchor::TopLeft)
+                    .attach(menu.anchor, Anchor::BottomLeft)
+                    .offset(point(px(0.), px(4.)))
+                    .child(panel),
+            ))
+            .into_any_element(),
+    )
+}
+
+fn fonts_modal(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyElement> {
+    let (kind, downloading, errors) = {
+        let modal = app.fonts_modal.as_ref()?;
+        (modal.kind, modal.downloading.clone(), modal.errors.clone())
+    };
+    let theme = app.theme;
+    let role = kind.role();
+    let query = app.fonts_modal_search.read(cx).text().to_string();
+    let query = query.trim().to_lowercase();
+    let installed = crate::font_library::installed();
+    let installed_families: HashSet<String> = installed
+        .iter()
+        .map(|font| font.meta.family.to_lowercase())
+        .collect();
+
+    let mut rows: Vec<nugget_core::CatalogueFont> = Vec::new();
+    let mut listed: HashSet<String> = HashSet::new();
+    if let Some(catalogue) = app.fonts_catalogue.as_ref() {
+        for font in catalogue {
+            if !font.available_for(role) {
+                continue;
+            }
+            if !query.is_empty() && !font.family.to_lowercase().contains(&query) {
+                continue;
+            }
+            if listed.insert(font.family.to_lowercase()) {
+                rows.push(font.clone());
+            }
+        }
+    }
+    for font in &installed {
+        if !font.meta.available_for(role) {
+            continue;
+        }
+        if !query.is_empty() && !font.meta.family.to_lowercase().contains(&query) {
+            continue;
+        }
+        if listed.insert(font.meta.family.to_lowercase()) {
+            rows.push(font.meta.clone());
+        }
+    }
+    rows.sort_by(|a, b| a.family.to_lowercase().cmp(&b.family.to_lowercase()));
+
+    let mut list = div()
+        .id("fonts-modal-list")
+        .max_h(px(420.))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(2.));
+
+    if downloading.is_none() && app.fonts_catalogue_loading {
+        list = list.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(8.))
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child(
+                    Spinner::new()
+                        .with_size(Size::Small)
+                        .color(theme.text_muted),
+                )
+                .child("Loading fonts…"),
+        );
+    }
+
+    for (ix, font) in rows.iter().enumerate() {
+        let family = font.family.clone();
+        let is_installed = installed_families.contains(&family.to_lowercase());
+        let is_downloading = downloading
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case(&family));
+        let error = errors.get(&family).cloned();
+        let preview_url = font.preview_url();
+        let download_family = family.clone();
+        let check_family = family.clone();
+
+        let preview = div()
+            .id(("fonts-preview", ix))
+            .w(px(28.))
+            .h(px(28.))
+            .rounded(px(6.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|this| this.bg(theme.hover_bg))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("Preview on Google Fonts")
+                    .build(window, cx)
+            })
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&preview_url)))
+            .child(icon(IconName::ExternalLink, 15., theme.text_muted));
+
+        let action: AnyElement = if is_downloading {
+            div()
+                .w(px(28.))
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Spinner::new()
+                        .with_size(Size::Small)
+                        .color(theme.text_muted),
+                )
+                .into_any_element()
+        } else if is_installed {
+            let tooltip = format!("Use for {}", kind.label());
+            div()
+                .id(("fonts-use", ix))
+                .w(px(28.))
+                .h(px(28.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|this| this.bg(theme.hover_bg))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.use_downloaded_font(kind, &check_family, cx);
+                }))
+                .child(icon(IconName::Check, 15., theme.accent))
+                .into_any_element()
+        } else {
+            let tooltip = format!("Download and use for {}", kind.label());
+            div()
+                .id(("fonts-download", ix))
+                .w(px(28.))
+                .h(px(28.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|this| this.bg(theme.hover_bg))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.download_font(&download_family, kind, cx);
+                }))
+                .child(icon(IconName::Download, 15., theme.text_muted))
+                .into_any_element()
+        };
+
+        let mut text = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(theme.text)
+                    .truncate()
+                    .child(family),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.text_faint)
+                    .child(font.category.label()),
+            );
+        if let Some(error) = error {
+            text = text.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.danger)
+                    .child(error),
+            );
+        }
+
+        list = list.child(
+            div()
+                .id(("fonts-row", ix))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .hover(|this| this.bg(theme.hover_bg))
+                .child(text)
+                .child(preview)
+                .child(action),
+        );
+    }
+
+    let mut panel = div()
+        .w(px(520.))
+        .max_h(px(640.))
+        .p(px(18.))
+        .rounded(px(12.))
+        .bg(theme.card_bg)
+        .border_1()
+        .border_color(theme.border)
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .font_family(theme.display_font())
+                        .text_size(px(20.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(format!("More fonts for {}", kind.label())),
+                )
+                .child(close_icon_button(
+                    "fonts-modal-close",
+                    theme,
+                    |app, cx| app.close_fonts_modal(cx),
+                    cx,
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.field_bg)
+                .child(icon(IconName::Search, 15., theme.text_muted))
+                .child(
+                    Input::new(&app.fonts_modal_search)
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full()
+                        .text_size(px(13.)),
+                ),
+        );
+
+    if app.fonts_catalogue_unavailable && !app.fonts_catalogue_loading {
+        panel = panel.child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child(crate::font_library::OFFLINE_MESSAGE),
+        );
+    }
+
+    panel = panel.child(list);
+    Some(backdrop(panel.into_any_element(), cx))
 }
 
 fn progress_dialog(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyElement> {

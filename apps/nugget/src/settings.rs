@@ -234,18 +234,29 @@ impl Default for Typography {
 }
 
 impl Typography {
-    /// Move fonts from older versions onto the bundled families.
+    /// Move fonts from older versions onto the bundled families, while keeping
+    /// any fonts the user has downloaded into the local library.
     fn normalize(&mut self) {
-        if !TITLE_FONTS.contains(&self.title.as_str()) {
+        self.normalize_with(&crate::font_library::installed_families());
+    }
+
+    pub fn normalize_with(&mut self, extra_families: &[String]) {
+        let installed = |label: &str| {
+            let base = nugget_core::role_family(label);
+            extra_families
+                .iter()
+                .any(|family| family.eq_ignore_ascii_case(base))
+        };
+        if !TITLE_FONTS.contains(&self.title.as_str()) && !installed(&self.title) {
             self.title = default_title_font();
         }
-        if !SUBTITLE_FONTS.contains(&self.subtitle.as_str()) {
+        if !SUBTITLE_FONTS.contains(&self.subtitle.as_str()) && !installed(&self.subtitle) {
             self.subtitle = default_subtitle_font();
         }
-        if !BODY_FONTS.contains(&self.body.as_str()) {
+        if !BODY_FONTS.contains(&self.body.as_str()) && !installed(&self.body) {
             self.body = default_body_font();
         }
-        if !NOTE_FONTS.contains(&self.note.as_str()) {
+        if !NOTE_FONTS.contains(&self.note.as_str()) && !installed(&self.note) {
             self.note = default_note_font();
         }
     }
@@ -301,18 +312,7 @@ pub fn fonts(kind: FontKind) -> &'static [&'static str] {
 
 /// Map a friendly option label onto the family name installed in the font set.
 pub fn font_family(label: &str) -> &str {
-    match label {
-        "Source Serif 4 Display" | "Source Serif 4 Italic" | "Source Serif 4 Caption" => {
-            "Source Serif 4"
-        }
-        "Source Sans 3 Medium" => "Source Sans 3",
-        "Literata (small optical size)" => "Literata",
-        "EB Garamond Italic" => "EB Garamond",
-        "Literata Italic" => "Literata",
-        "Lora Italic" => "Lora",
-        "Crimson Pro Italic" => "Crimson Pro",
-        other => other,
-    }
+    nugget_core::role_family(label)
 }
 
 pub fn font_is_italic(label: &str) -> bool {
@@ -509,6 +509,23 @@ impl FontKind {
             FontKind::Subtitle => typography.subtitle = value.to_string(),
             FontKind::Body => typography.body = value.to_string(),
             FontKind::Note => typography.note = value.to_string(),
+        }
+    }
+
+    pub fn role(self) -> nugget_core::FontRole {
+        match self {
+            FontKind::Title => nugget_core::FontRole::Title,
+            FontKind::Subtitle => nugget_core::FontRole::Subtitle,
+            FontKind::Body => nugget_core::FontRole::Body,
+            FontKind::Note => nugget_core::FontRole::Footnote,
+        }
+    }
+
+    /// The label stored in `Typography` when a downloaded family is chosen.
+    pub fn downloaded_label(self, family: &str) -> String {
+        match self {
+            FontKind::Subtitle => format!("{family} Italic"),
+            _ => family.to_string(),
         }
     }
 }

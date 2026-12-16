@@ -22,6 +22,20 @@ const DOCS_DIR: &str = "docs";
 const TRASH_DIR: &str = ".trash";
 const FORMAT_VERSION: u32 = 2;
 
+/// Folder holding the font files a book carries with it.
+pub const FONTS_DIR: &str = "fonts";
+/// The font manifest inside [`FONTS_DIR`].
+pub const FONT_MANIFEST: &str = "fonts/manifest.json";
+
+/// A book's own font choices, saved when a font is chosen for a role.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookTypography {
+    pub title: String,
+    pub subtitle: String,
+    pub body: String,
+    pub note: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeKind {
@@ -164,6 +178,9 @@ pub struct Book {
     /// Screenplay format; empty for books.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub format_kind: String,
+    /// Font choices the book carries, when any role was set for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typography: Option<BookTypography>,
     #[serde(default)]
     pub nodes: Vec<Node>,
 }
@@ -281,6 +298,7 @@ impl Project {
             pages: matter.generated,
             publishing: Publishing::default(),
             format_kind: options.format.clone().unwrap_or_default(),
+            typography: None,
             nodes,
         };
         let project = Project {
