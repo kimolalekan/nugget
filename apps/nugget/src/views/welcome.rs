@@ -154,7 +154,7 @@ pub fn render(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> AnyElement {
                 .italic()
                 .font_family(theme.body_font())
                 .text_color(theme.text_muted)
-                .child("A quiet place to write your book."),
+                .child("Write it. Hear it. Publish it"),
         )
         .child(
             div()

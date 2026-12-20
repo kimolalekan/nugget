@@ -5920,7 +5920,7 @@ dependencies = [
 
 [[package]]
 name = "nugget"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "gpui-kit",
@@ -5942,7 +5942,7 @@ dependencies = [
 
 [[package]]
 name = "nugget-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "eventsource-stream",
@@ -5961,7 +5961,7 @@ dependencies = [
 
 [[package]]
 name = "nugget-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hound",
  "rodio",
@@ -5971,7 +5971,7 @@ dependencies = [
 
 [[package]]
 name = "nugget-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "git2",
@@ -5988,7 +5988,7 @@ dependencies = [
 
 [[package]]
 name = "nugget-doc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "insta",
@@ -6004,7 +6004,7 @@ dependencies = [
 
 [[package]]
 name = "nugget-editor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gpui-kit",
  "insta",
@@ -6018,7 +6018,7 @@ dependencies = [
 
 [[package]]
 name = "nugget-export"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "docx-rs",
  "epub-builder",
@@ -6043,7 +6043,7 @@ dependencies = [
 
 [[package]]
 name = "nugget-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "keyring",
  "objc2 0.6.5",
@@ -6054,7 +6054,7 @@ dependencies = [
 
 [[package]]
 name = "nugget-research"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nugget-core",
  "serde",
@@ -11756,7 +11756,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "nugget-core",

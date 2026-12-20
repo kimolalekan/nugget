@@ -1758,9 +1758,20 @@ impl NuggetApp {
                     .update(cx, |assistant, cx| assistant.clear(cx));
                 self.refresh_context();
                 window.set_window_title("Nugget");
-                self.notice = Some(format!("Deleted “{title}”.").into());
+                let notice: SharedString = format!("Deleted “{title}”.").into();
+                self.notice = Some(notice.clone());
                 self.status = "Saved".into();
                 cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    let _ = this.update(cx, |app, cx| {
+                        if app.notice.as_ref() == Some(&notice) {
+                            app.notice = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             }
             Err(err) => {
                 self.notice = Some(format!("Couldn't delete “{title}”: {err}").into());
