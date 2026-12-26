@@ -267,6 +267,12 @@ impl ProofreadSession {
     }
 }
 
+pub(crate) struct NewNode {
+    pub kind: NodeKind,
+    parent: Option<Ulid>,
+    index: Option<usize>,
+}
+
 pub struct NuggetApp {
     pub(crate) route: Route,
     pub(crate) settings_section: SettingsSection,
@@ -378,6 +384,7 @@ pub struct NuggetApp {
     pub(crate) delete_book_open: bool,
     pub(crate) book_options: Vec<RecentProject>,
     pub(crate) book_search_input: Entity<InputState>,
+    pub(crate) new_node: Option<NewNode>,
     pub(crate) rename_target: Option<Ulid>,
     pub(crate) rename_input: Entity<InputState>,
     /// The node whose synopsis is being edited.
@@ -839,11 +846,18 @@ impl NuggetApp {
                 cx.notify();
             },
         );
-        let rename_sub = cx.subscribe(
+        let rename_sub = cx.subscribe_in(
             &rename_input,
-            |this: &mut Self, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) && this.rename_target.is_some() {
-                    this.commit_rename(cx);
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    if this.new_node.is_some() {
+                        this.create_node(window, cx);
+                    } else if this.rename_target.is_some() {
+                        this.commit_rename(cx);
+                    }
+                } else if this.new_node.is_some() && matches!(event, InputEvent::Change) {
+                    cx.notify();
                 }
             },
         );
@@ -1190,6 +1204,7 @@ impl NuggetApp {
             delete_book_open: false,
             book_options: Vec::new(),
             book_search_input,
+            new_node: None,
             rename_target: None,
             rename_input,
             synopsis_target: None,
@@ -1295,6 +1310,7 @@ impl NuggetApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.new_node = None;
         let search_placeholder = if project.template.is_script() {
             "Search script…"
         } else {
@@ -1488,6 +1504,7 @@ impl NuggetApp {
         self.voice_confirm = None;
         self.project = None;
         self.current = None;
+        self.new_node = None;
         self.rename_target = None;
         self.synopsis_target = None;
         self.delete_target = None;
@@ -4407,6 +4424,10 @@ impl NuggetApp {
         };
         let (parent, index, kind) =
             locate(&project.book.nodes, current, None).unwrap_or((None, 0, NodeKind::Chapter));
+        if kind == project.template.unit_kind() || Some(kind) == project.template.part_kind() {
+            self.prompt_new_node(kind, parent, Some(index + 1), window, cx);
+            return;
+        }
         let title = format!("New {}", project.template.label_for(kind).to_lowercase());
         let result = self.project.as_mut().expect("project exists").add_node(
             parent,
@@ -4426,25 +4447,13 @@ impl NuggetApp {
 
     /// Adds a new outer grouping node ("Part"/"Act"/"Section") to the book.
     pub(crate) fn add_part(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let result = {
-            let Some(project) = self.project.as_mut() else {
-                return;
-            };
-            let Some(kind) = project.template.part_kind() else {
-                return;
-            };
-            let title = format!("New {}", project.template.label_for(kind).to_lowercase());
-            // Parts belong to the manuscript, so they go before any back matter.
-            let index = project.manuscript_end();
-            project.add_node(None, Some(index), Node::new(kind, title))
+        let Some(project) = self.project.as_ref() else {
+            return;
         };
-        match result {
-            Ok(id) => self.open_node(id, window, cx),
-            Err(err) => {
-                self.status = format!("Couldn't add a part: {err}").into();
-                cx.notify();
-            }
-        }
+        let Some(kind) = project.template.part_kind() else {
+            return;
+        };
+        self.prompt_new_node(kind, None, Some(project.manuscript_end()), window, cx);
     }
 
     /// Adds a new content unit ("Chapter"/"Poem"). When `near` sits inside a
@@ -4456,77 +4465,91 @@ impl NuggetApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let result = {
-            let Some(project) = self.project.as_mut() else {
-                return;
-            };
-            let part_kind = project.template.part_kind();
-            let unit_kind = project.template.unit_kind();
-            let end = project.manuscript_end();
-            let parent = match near {
-                Some(id) => top_ancestor(&project.book.nodes, id)
-                    .filter(|node| Some(node.kind) == part_kind)
-                    .map(|node| node.id),
-                None => project.book.nodes[..end]
-                    .last()
-                    .filter(|node| Some(node.kind) == part_kind)
-                    .map(|node| node.id),
-            };
-            let title = format!(
-                "New {}",
-                project.template.label_for(unit_kind).to_lowercase()
-            );
-            // Keep new units inside the manuscript instead of after back matter.
-            let index = match parent {
-                Some(_) => None,
-                None => Some(end),
-            };
-            project.add_node(parent, index, Node::new(unit_kind, title))
+        let Some(project) = self.project.as_ref() else {
+            return;
         };
-        match result {
-            Ok(id) => self.open_node(id, window, cx),
-            Err(err) => {
-                self.status = format!("Couldn't add a chapter: {err}").into();
-                cx.notify();
-            }
+        let part_kind = project.template.part_kind();
+        let end = project.manuscript_end();
+        let parent = match near {
+            Some(id) => top_ancestor(&project.book.nodes, id),
+            None => project.book.nodes[..end].last(),
         }
+        .filter(|node| Some(node.kind) == part_kind)
+        .map(|node| node.id);
+        self.prompt_new_node(
+            project.template.unit_kind(),
+            parent,
+            parent.is_none().then_some(end),
+            window,
+            cx,
+        );
     }
 
-    /// Adds a new unit directly after `target` when that node is itself a unit,
-    /// so "New chapter" from a chapter's menu lands right below it. Other
-    /// targets fall back to [`Self::add_chapter`]'s rules.
+    /// Add beside a chapter, or use the normal placement rules for a container.
     pub(crate) fn add_chapter_after(
         &mut self,
         target: Ulid,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (unit_kind, title, is_unit) = {
-            let Some(project) = self.project.as_ref() else {
-                return;
-            };
-            let unit_kind = project.template.unit_kind();
-            let is_unit = project
-                .node(target)
-                .is_some_and(|node| node.kind == unit_kind);
-            let title = format!(
-                "New {}",
-                project.template.label_for(unit_kind).to_lowercase()
-            );
-            (unit_kind, title, is_unit)
+        let Some(project) = self.project.as_ref() else {
+            return;
         };
-        if !is_unit {
-            return self.add_chapter(Some(target), window, cx);
+        if let Some((parent, index, kind)) = locate(&project.book.nodes, target, None)
+            && kind == project.template.unit_kind()
+        {
+            self.prompt_new_node(kind, parent, Some(index + 1), window, cx);
+        } else {
+            self.add_chapter(Some(target), window, cx);
         }
-        let result = self
-            .project
-            .as_mut()
-            .expect("project exists")
-            .insert_after(target, Node::new(unit_kind, title));
-        match result {
+    }
+
+    fn prompt_new_node(
+        &mut self,
+        kind: NodeKind,
+        parent: Option<Ulid>,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rename_target = None;
+        self.new_node = Some(NewNode {
+            kind,
+            parent,
+            index,
+        });
+        self.rename_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.focus_view(&self.rename_input, window);
+        cx.notify();
+    }
+
+    pub(crate) fn create_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self
+            .rename_input
+            .read(cx)
+            .text()
+            .to_string()
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            return;
+        }
+        let (Some(pending), Some(project)) = (self.new_node.take(), self.project.as_mut()) else {
+            return;
+        };
+        match project.add_node(
+            pending.parent,
+            pending.index,
+            Node::new(pending.kind, title),
+        ) {
             Ok(id) => self.open_node(id, window, cx),
             Err(err) => {
-                self.status = format!("Couldn't add a chapter: {err}").into();
+                self.status = format!(
+                    "Couldn't add a {}: {err}",
+                    project.template.label_for(pending.kind).to_lowercase()
+                )
+                .into();
                 cx.notify();
             }
         }
@@ -6068,6 +6091,11 @@ impl NuggetApp {
     }
 
     pub(crate) fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_node.take().is_some() {
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+            return;
+        }
         if self.fonts_modal.is_some() {
             self.close_fonts_modal(cx);
             return;

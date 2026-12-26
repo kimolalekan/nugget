@@ -48,7 +48,7 @@ pub fn render(
     if app.narration_panel.is_some() {
         return super::narration::narration_dialog(app, cx);
     }
-    if app.rename_target.is_some() {
+    if app.new_node.is_some() || app.rename_target.is_some() {
         return rename_dialog(app, cx);
     }
     if app.synopsis_target.is_some() {
@@ -1108,13 +1108,22 @@ fn book_details_dialog(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Opti
 }
 
 fn rename_dialog(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<AnyElement> {
-    let id = app.rename_target?;
     let theme = app.theme;
-    let label = {
-        let project = app.project.as_ref()?;
-        let node = project.node(id)?;
-        project.template.label_for(node.kind)
+    let project = app.project.as_ref()?;
+    let creating = app.new_node.is_some();
+    let kind = match &app.new_node {
+        Some(pending) => pending.kind,
+        None => project.node(app.rename_target?)?.kind,
     };
+    let label = project.template.label_for(kind);
+    let heading = if creating { "New" } else { "Rename" };
+    let empty = app
+        .rename_input
+        .read(cx)
+        .text()
+        .to_string()
+        .trim()
+        .is_empty();
 
     let panel = div()
         .w(px(400.))
@@ -1131,7 +1140,7 @@ fn rename_dialog(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<Any
                 .font_family(theme.display_font())
                 .text_size(px(20.))
                 .font_weight(FontWeight::BOLD)
-                .child(format!("Rename {label}")),
+                .child(format!("{heading} {label}")),
         )
         .child(
             Input::new(&app.rename_input)
@@ -1153,24 +1162,47 @@ fn rename_dialog(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> Option<Any
                     false,
                     false,
                     theme,
-                    move |app, cx| app.cancel_rename(cx),
+                    |app, cx| {
+                        app.new_node = None;
+                        app.cancel_rename(cx);
+                    },
                     cx,
                 ))
-                .child(dialog_button(
-                    "rename-save",
-                    "Save",
-                    true,
-                    false,
-                    theme,
-                    move |app, cx| app.commit_rename(cx),
-                    cx,
-                )),
+                .child(if creating && empty {
+                    div()
+                        .px(px(14.))
+                        .py(px(7.))
+                        .text_size(px(12.5))
+                        .text_color(theme.text_faint)
+                        .child("Create")
+                        .into_any_element()
+                } else {
+                    dialog_button_with_window(
+                        "rename-save",
+                        if creating { "Create" } else { "Save" },
+                        true,
+                        false,
+                        theme,
+                        move |app, window, cx| {
+                            if creating {
+                                app.create_node(window, cx);
+                            } else {
+                                app.commit_rename(cx);
+                            }
+                        },
+                        cx,
+                    )
+                }),
         )
         .child(
             div()
                 .text_size(px(11.))
                 .text_color(theme.text_faint)
-                .child("Press Enter to save."),
+                .child(if creating {
+                    "Press Enter to create."
+                } else {
+                    "Press Enter to save."
+                }),
         )
         .into_any_element();
 
@@ -1469,6 +1501,7 @@ fn backdrop(panel: AnyElement, cx: &mut Context<NuggetApp>) -> AnyElement {
         .items_center()
         .justify_center()
         .on_click(cx.listener(|app, _, _, cx| {
+            app.new_node = None;
             app.rename_target = None;
             app.synopsis_target = None;
             app.book_details_open = false;
