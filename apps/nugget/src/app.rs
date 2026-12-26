@@ -476,6 +476,8 @@ pub struct NuggetApp {
     /// The record / upload / sync dialog.
     pub(crate) narration_panel: Option<crate::narration::NarrationPanel>,
     pub(crate) voice_list: crate::narration::VoiceList,
+    pub(crate) kokoro_progress: Option<Arc<std::sync::atomic::AtomicU64>>,
+    pub(crate) kokoro_error: Option<String>,
     pub(crate) voice_preview_task: Option<Task<()>>,
     /// Scroll position of the poem Read aloud view, and the line it last
     /// scrolled to.
@@ -1283,6 +1285,8 @@ impl NuggetApp {
             voice_confirm: None,
             narration_panel: None,
             voice_list: crate::narration::VoiceList::default(),
+            kokoro_progress: None,
+            kokoro_error: None,
             voice_preview_task: None,
             read_aloud_scroll: gpui::ScrollHandle::new(),
             read_aloud_followed: None,

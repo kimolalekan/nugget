@@ -27,6 +27,8 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
+any-tts = { version = "=0.2.0", default-features = false, features = ["kokoro"] }
+
 
 [package.metadata.bundle]
 name = "Nugget"

@@ -90,6 +90,19 @@ provider unless you choose another from its header. Every AI request that you
 accept or reject is recorded (without the text) in the project's
 `ai-log.jsonl`, for publisher disclosure.
 
+## Local Read Aloud
+
+In **Settings → Read aloud**, choose **Kokoro (local)** and click **Download Kokoro**.
+The one-time download is about 330 MB from the pinned
+[Apache-2.0 Kokoro-82M model](https://huggingface.co/hexgrad/Kokoro-82M).
+Model files stay in Nugget’s application data, outside the app bundle and books.
+
+Pick **US English** (Heart or Michael) or **British English** (Emma or George).
+The book’s Female/Male narrator setting chooses the voice within that accent.
+Both voices can be previewed in Settings. Playback uses local CPU inference,
+needs no API key, and skips expression tags. **System** and **Cloud** remain
+available as separate engine choices.
+
 ## Layout
 
 ```

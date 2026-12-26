@@ -14,6 +14,8 @@ mod cover;
 mod font_library;
 mod fonts;
 mod keys;
+mod kokoro;
+
 mod menus;
 mod narration;
 mod paths;

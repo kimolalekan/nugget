@@ -16,7 +16,7 @@ use crate::app::NuggetApp;
 use crate::components::{icon, pill, progress_bar};
 use crate::narration::{PanelMode, ReadKind, ReadState, SPEEDS, Voice, format_bytes};
 use crate::routes::{CenterTab, Route};
-use crate::settings::font_family;
+use crate::settings::{SpeechEngine, font_family};
 use crate::theme::AppTheme;
 
 // ------------------------------------------------------------------ pieces
@@ -1327,6 +1327,121 @@ pub fn read_aloud_settings(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> 
             .child(text)
     };
 
+    let engine = app.settings.speech_engine;
+    let mut engines = div().flex().gap(px(4.));
+    for (id, name, choice) in [
+        ("engine-cloud", "Cloud", SpeechEngine::Cloud),
+        ("engine-system", "System", SpeechEngine::System),
+        ("engine-kokoro", "Kokoro (local)", SpeechEngine::Kokoro),
+    ] {
+        engines = engines.child(chip(
+            id,
+            name,
+            engine == choice,
+            theme,
+            move |app, cx| {
+                app.stop_reading(cx);
+                app.voice_preview_task = None;
+                app.voice_list.previewing = None;
+                app.settings.speech_engine = choice;
+                app.settings.save();
+                if choice == SpeechEngine::Cloud {
+                    app.load_voices(false, cx);
+                }
+                cx.notify();
+            },
+            cx,
+        ));
+    }
+    let mut engine_card = card().child(label("Speech engine")).child(engines);
+    if engine == SpeechEngine::Kokoro {
+        engine_card = engine_card.child(hint(
+            "Runs offline after a one-time model download of about 330 MB. No API key needed.",
+        ));
+        if let Some(progress) = &app.kokoro_progress {
+            let total = crate::kokoro::total_bytes();
+            let received = progress
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .min(total);
+            engine_card = engine_card
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.text_muted)
+                        .child(format!(
+                            "Downloading Kokoro… {}% · {:.1} of {:.1} MB",
+                            received * 100 / total,
+                            received as f64 / 1_000_000.,
+                            total as f64 / 1_000_000.,
+                        )),
+                )
+                .child(progress_bar(
+                    received as f32 / total as f32,
+                    theme.hover_bg,
+                    theme.accent,
+                ));
+        } else if !crate::kokoro::installed() {
+            engine_card = engine_card.child(div().flex().child(text_button(
+                "download-kokoro",
+                "Download Kokoro",
+                true,
+                theme,
+                |app, _, cx| app.install_kokoro(cx),
+                cx,
+            )));
+        } else {
+            let mut accents = div().flex().gap(px(4.));
+            for (id, name, british) in [
+                ("kokoro-us", "US English", false),
+                ("kokoro-uk", "British English", true),
+            ] {
+                accents = accents.child(chip(
+                    id,
+                    name,
+                    app.settings.kokoro_british == british,
+                    theme,
+                    move |app, cx| {
+                        app.settings.kokoro_british = british;
+                        app.settings.save();
+                        cx.notify();
+                    },
+                    cx,
+                ));
+            }
+            let mut previews = div().flex().gap(px(4.));
+            for (id, gender) in [
+                ("preview-kokoro-female", VoiceGender::Female),
+                ("preview-kokoro-male", VoiceGender::Male),
+            ] {
+                let (_, _, name) = crate::kokoro::voice(app.settings.kokoro_british, gender);
+                previews = previews.child(text_button(
+                    id,
+                    format!("Preview {name}"),
+                    false,
+                    theme,
+                    move |app, _, cx| app.preview_kokoro(gender, cx),
+                    cx,
+                ));
+            }
+            engine_card =
+                engine_card
+                    .child(accents)
+                    .child(if app.voice_list.previewing.is_some() {
+                        hint("Preparing preview…").into_any_element()
+                    } else {
+                        previews.into_any_element()
+                    });
+        }
+        if let Some(error) = &app.kokoro_error {
+            engine_card = engine_card.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.danger)
+                    .child(error.clone()),
+            );
+        }
+    }
+
     let provider = card()
         .child(label("Voice provider and model"))
         .child(hint(
@@ -1581,9 +1696,10 @@ pub fn read_aloud_settings(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> 
                 .text_size(px(30.))
                 .child("Read aloud"),
         )
-        .child(provider)
+        .child(engine_card)
+        .children((engine == SpeechEngine::Cloud).then_some(provider))
         .child(narrator)
-        .child(voices)
+        .children((engine == SpeechEngine::Cloud).then_some(voices))
         .child(cache)
         .into_any_element()
 }

@@ -530,6 +530,15 @@ impl FontKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechEngine {
+    #[default]
+    Cloud,
+    System,
+    Kokoro,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default)]
@@ -564,6 +573,10 @@ pub struct AppSettings {
     /// Skip the confirmation for readings under two minutes.
     #[serde(default)]
     pub voice_skip_small: bool,
+    #[serde(default)]
+    pub speech_engine: SpeechEngine,
+    #[serde(default)]
+    pub kokoro_british: bool,
 }
 
 /// The voices picked for one provider.
@@ -594,6 +607,8 @@ impl Default for AppSettings {
             ai_voice_provider: None,
             voice_choices: BTreeMap::new(),
             voice_skip_small: false,
+            speech_engine: SpeechEngine::default(),
+            kokoro_british: false,
         }
     }
 }
