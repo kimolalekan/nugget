@@ -1015,6 +1015,20 @@ impl NuggetApp {
         if session.kind == ReadKind::Narration {
             return;
         }
+        if matches!(session.voice, Some(Voice::Kokoro { .. })) {
+            // Kokoro serializes inference. Queue one clip at a time so a
+            // prefetched clip cannot take the model lock before the current one.
+            if !session.tasks.is_empty() {
+                return;
+            }
+            let next = (session.current..session.clips.len())
+                .take(PREFETCH + 1)
+                .find(|&index| matches!(session.clips[index].audio, ClipAudio::Missing));
+            if let Some(index) = next {
+                self.fetch_clip(index, cx);
+            }
+            return;
+        }
         let wanted: Vec<usize> = (session.current..session.clips.len())
             .take(PREFETCH + 1)
             .filter(|index| matches!(session.clips[*index].audio, ClipAudio::Missing))
@@ -1190,8 +1204,12 @@ impl NuggetApp {
                 "An expression wasn't accepted, so that part was read without expressions.".into(),
             );
         }
+        let local = matches!(session.voice, Some(Voice::Kokoro { .. }));
         if index == session.current && session.state == ReadState::Preparing {
             self.play_current(cx);
+        }
+        if local {
+            self.prefetch(cx);
         }
         cx.notify();
     }
@@ -1206,6 +1224,8 @@ impl NuggetApp {
         session.tasks.remove(&index);
         if index == session.current {
             session.state = ReadState::Failed(message);
+        } else if matches!(session.voice, Some(Voice::Kokoro { .. })) {
+            self.prefetch(cx);
         }
         cx.notify();
     }
