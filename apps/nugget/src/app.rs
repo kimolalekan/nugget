@@ -2,6 +2,7 @@
 //! saves it, and hosts the chapter editor and assistant entities.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -476,8 +477,9 @@ pub struct NuggetApp {
     /// The record / upload / sync dialog.
     pub(crate) narration_panel: Option<crate::narration::NarrationPanel>,
     pub(crate) voice_list: crate::narration::VoiceList,
-    pub(crate) kokoro_progress: Option<Arc<std::sync::atomic::AtomicU64>>,
-    pub(crate) kokoro_error: Option<String>,
+    pub(crate) local_downloads:
+        HashMap<crate::settings::SpeechEngine, Arc<std::sync::atomic::AtomicU64>>,
+    pub(crate) local_errors: HashMap<crate::settings::SpeechEngine, String>,
     pub(crate) voice_preview_task: Option<Task<()>>,
     /// Scroll position of the poem Read aloud view, and the line it last
     /// scrolled to.
@@ -1285,8 +1287,8 @@ impl NuggetApp {
             voice_confirm: None,
             narration_panel: None,
             voice_list: crate::narration::VoiceList::default(),
-            kokoro_progress: None,
-            kokoro_error: None,
+            local_downloads: HashMap::new(),
+            local_errors: HashMap::new(),
             voice_preview_task: None,
             read_aloud_scroll: gpui::ScrollHandle::new(),
             read_aloud_followed: None,

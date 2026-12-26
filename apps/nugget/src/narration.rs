@@ -28,8 +28,9 @@ use nugget_core::{
 use nugget_doc::{Block, BlockKind, ChapterDoc};
 
 use crate::app::NuggetApp;
+use crate::local_tts::LocalTts;
 use crate::routes::{CenterTab, Route};
-use crate::{kokoro, settings::SpeechEngine};
+use crate::settings::SpeechEngine;
 
 /// Silence between stanzas.
 pub(crate) const STANZA_GAP: Duration = Duration::from_millis(900);
@@ -65,10 +66,10 @@ pub(crate) enum Voice {
     },
     /// The operating system's voice, used when no voice key is set.
     System { female: bool },
-    Kokoro {
-        id: &'static str,
-        language: &'static str,
-        name: &'static str,
+    /// A downloaded local model (Kokoro, Kitten or Pocket).
+    Local {
+        engine: LocalTts,
+        voice: crate::local_tts::LocalVoice,
     },
 }
 
@@ -80,7 +81,7 @@ impl Voice {
                 voice,
                 ..
             } => format!("{} · {provider_name}", voice.name),
-            Voice::Kokoro { name, .. } => format!("{name} · Kokoro"),
+            Voice::Local { engine, voice } => format!("{} · {}", voice.name, engine.title()),
             Voice::System { .. } => "System voice".into(),
         }
     }
@@ -93,7 +94,11 @@ impl Voice {
                 voice,
                 ..
             } => (provider_id.clone(), model.clone(), voice.id.clone()),
-            Voice::Kokoro { id, .. } => ("kokoro".into(), kokoro::REVISION.into(), (*id).into()),
+            Voice::Local { engine, voice } => (
+                engine.id().into(),
+                engine.revision().into(),
+                voice.id.into(),
+            ),
             Voice::System { female } => (
                 "system".into(),
                 String::new(),
@@ -396,9 +401,11 @@ impl NuggetApp {
 
     fn resolve_voice(&self) -> Voice {
         let gender = self.narrator_gender();
-        if self.settings.speech_engine == SpeechEngine::Kokoro {
-            let (id, language, name) = kokoro::voice(self.settings.kokoro_british, gender);
-            return Voice::Kokoro { id, language, name };
+        if let Some(engine) = LocalTts::from_settings(self.settings.speech_engine) {
+            return Voice::Local {
+                engine,
+                voice: engine.voice(self.settings.kokoro_british, gender),
+            };
         }
         let ai = self.voice_provider_choice().and_then(|(id, key)| {
             let config = self.ai_config.providers.get(&id)?;
@@ -572,6 +579,14 @@ impl NuggetApp {
             .as_ref()
             .map(|project| crate::paths::voice_cache_dir(project.root()));
         let (provider_id, model, voice_id) = voice.cache_parts();
+        // Pocket ignores the speed setting, so one cached clip serves every speed.
+        let cache_speed = match &voice {
+            Voice::Local {
+                engine: LocalTts::Pocket,
+                ..
+            } => 1.0,
+            _ => speed,
+        };
         let clips: Vec<ReadClip> = chunks
             .into_iter()
             .map(|chunk| {
@@ -581,12 +596,12 @@ impl NuggetApp {
                         provider_text(*brand, &written, true),
                         provider_text(*brand, &written, false),
                     ),
-                    Voice::System { .. } | Voice::Kokoro { .. } => {
+                    Voice::System { .. } | Voice::Local { .. } => {
                         let plain = provider_text(VoiceBrand::Gemini, &written, false);
                         (plain.clone(), plain)
                     }
                 };
-                let key = cache_key(&provider_id, &model, &voice_id, speed, &text);
+                let key = cache_key(&provider_id, &model, &voice_id, cache_speed, &text);
                 let cached = !matches!(voice, Voice::System { .. })
                     && cache
                         .as_ref()
@@ -609,7 +624,7 @@ impl NuggetApp {
                  expressions are skipped."
                     .to_string(),
             ),
-            Voice::Ai { .. } | Voice::Kokoro { .. } => None,
+            Voice::Ai { .. } | Voice::Local { .. } => None,
         };
         let session = ReadSession {
             id: self.reading_serial,
@@ -1015,8 +1030,8 @@ impl NuggetApp {
         if session.kind == ReadKind::Narration {
             return;
         }
-        if matches!(session.voice, Some(Voice::Kokoro { .. })) {
-            // Kokoro serializes inference. Queue one clip at a time so a
+        if matches!(session.voice, Some(Voice::Local { .. })) {
+            // Local models serialize inference. Queue one clip at a time so a
             // prefetched clip cannot take the model lock before the current one.
             if !session.tasks.is_empty() {
                 return;
@@ -1125,31 +1140,31 @@ impl NuggetApp {
                     }
                 })
             }
-            Some(Voice::Kokoro {
-                id: voice,
-                language,
-                ..
-            }) => cx.spawn(async move |this, cx| {
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        if let Some(path) = &cache_file
-                            && let Ok(samples) = nugget_audio::read_pcm(path)
-                        {
-                            return Ok(samples);
-                        }
-                        let samples = kokoro::synthesize(&plain, voice, language, speed)?;
-                        if let Some(path) = cache_file {
-                            let _ = nugget_audio::write_pcm(&path, &samples);
-                        }
-                        Ok(samples)
-                    })
-                    .await;
-                let _ = this.update(cx, |app, cx| match result {
-                    Ok(samples) => app.clip_ready(id, index, samples, 24_000, false, cx),
-                    Err(err) => app.clip_failed(id, index, err, cx),
-                });
-            }),
+            Some(Voice::Local { engine, voice }) => {
+                let voice_id = voice.id;
+                let language = voice.language;
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            if let Some(path) = &cache_file
+                                && let Ok(samples) = nugget_audio::read_pcm(path)
+                            {
+                                return Ok(samples);
+                            }
+                            let samples = engine.synthesize(&plain, voice_id, language, speed)?;
+                            if let Some(path) = cache_file {
+                                let _ = nugget_audio::write_pcm(&path, &samples);
+                            }
+                            Ok(samples)
+                        })
+                        .await;
+                    let _ = this.update(cx, |app, cx| match result {
+                        Ok(samples) => app.clip_ready(id, index, samples, 24_000, false, cx),
+                        Err(err) => app.clip_failed(id, index, err, cx),
+                    });
+                })
+            }
             Some(Voice::System { female }) => {
                 let dir = std::env::temp_dir().join("nugget-system-voice");
                 let out = dir.join(format!("{key}-{id}-{index}.wav"));
@@ -1204,7 +1219,7 @@ impl NuggetApp {
                 "An expression wasn't accepted, so that part was read without expressions.".into(),
             );
         }
-        let local = matches!(session.voice, Some(Voice::Kokoro { .. }));
+        let local = matches!(session.voice, Some(Voice::Local { .. }));
         if index == session.current && session.state == ReadState::Preparing {
             self.play_current(cx);
         }
@@ -1224,7 +1239,7 @@ impl NuggetApp {
         session.tasks.remove(&index);
         if index == session.current {
             session.state = ReadState::Failed(message);
-        } else if matches!(session.voice, Some(Voice::Kokoro { .. })) {
+        } else if matches!(session.voice, Some(Voice::Local { .. })) {
             self.prefetch(cx);
         }
         cx.notify();
@@ -1857,30 +1872,43 @@ impl NuggetApp {
         cx.notify();
     }
 
-    pub(crate) fn install_kokoro(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn install_local(&mut self, engine: SpeechEngine, cx: &mut Context<Self>) {
         use std::sync::atomic::{AtomicU64, Ordering};
 
-        if self.kokoro_progress.is_some() {
+        let Some(local) = LocalTts::from_settings(engine) else {
+            return;
+        };
+        if self.local_downloads.contains_key(&engine) {
             return;
         }
         let progress = Arc::new(AtomicU64::new(0));
-        self.kokoro_progress = Some(progress.clone());
-        self.kokoro_error = None;
+        self.local_downloads.insert(engine, progress.clone());
+        self.local_errors.remove(&engine);
         let worker_progress = progress.clone();
+        let finish_progress = progress.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    kokoro::install(|bytes| worker_progress.store(bytes, Ordering::Relaxed))
+                    local.install(|bytes| worker_progress.store(bytes, Ordering::Relaxed))
                 })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                app.kokoro_progress = None;
-                app.kokoro_error = result.err();
+                let active = app
+                    .local_downloads
+                    .get(&engine)
+                    .is_some_and(|current| Arc::ptr_eq(current, &finish_progress));
+                if active {
+                    app.local_downloads.remove(&engine);
+                }
+                if let Err(err) = result {
+                    app.local_errors.insert(engine, err);
+                }
                 cx.notify();
             });
         })
         .detach();
+        let tick_progress = progress;
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -1889,9 +1917,9 @@ impl NuggetApp {
                 let active = this
                     .update(cx, |app, cx| {
                         let active = app
-                            .kokoro_progress
-                            .as_ref()
-                            .is_some_and(|current| Arc::ptr_eq(current, &progress));
+                            .local_downloads
+                            .get(&engine)
+                            .is_some_and(|current| Arc::ptr_eq(current, &tick_progress));
                         if active {
                             cx.notify();
                         }
@@ -1907,19 +1935,27 @@ impl NuggetApp {
         cx.notify();
     }
 
-    pub(crate) fn preview_kokoro(&mut self, gender: VoiceGender, cx: &mut Context<Self>) {
+    pub(crate) fn preview_local(
+        &mut self,
+        engine: SpeechEngine,
+        gender: VoiceGender,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(local) = LocalTts::from_settings(engine) else {
+            return;
+        };
         self.stop_reading(cx);
-        let (voice, language, _) = kokoro::voice(self.settings.kokoro_british, gender);
-        self.voice_list.previewing = Some(voice.into());
-        self.kokoro_error = None;
+        let chosen = local.voice(self.settings.kokoro_british, gender);
+        self.voice_list.previewing = Some(chosen.id.into());
+        self.local_errors.remove(&engine);
         self.voice_preview_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    kokoro::synthesize(
+                    local.synthesize(
                         "Every book begins with a question. This is how I would read yours.",
-                        voice,
-                        language,
+                        chosen.id,
+                        chosen.language,
                         1.0,
                     )
                 })
@@ -1936,7 +1972,9 @@ impl NuggetApp {
                             Duration::ZERO,
                         );
                     }
-                    Err(err) => app.kokoro_error = Some(err),
+                    Err(err) => {
+                        app.local_errors.insert(engine, err);
+                    }
                 }
                 cx.notify();
             });

@@ -28,6 +28,11 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 any-tts = { version = "=0.2.0", default-features = false, features = ["kokoro"] }
+espeak-rs = "0.1.9"
+ort = "=2.0.0-rc.12"
+pocket-tts = "=0.6.2"
+regex = "1"
+zip.workspace = true
 
 
 [package.metadata.bundle]

@@ -14,11 +14,14 @@ mod cover;
 mod font_library;
 mod fonts;
 mod keys;
+mod kitten;
 mod kokoro;
+mod local_tts;
 
 mod menus;
 mod narration;
 mod paths;
+mod pocket;
 mod proofread;
 mod recent;
 mod routes;

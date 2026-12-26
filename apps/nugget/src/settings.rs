@@ -530,13 +530,15 @@ impl FontKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpeechEngine {
     #[default]
     Cloud,
     System,
     Kokoro,
+    Kitten,
+    Pocket,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -674,6 +676,19 @@ mod tests {
         assert_eq!(loaded.ai_text_provider.as_deref(), Some("claude"));
         assert_eq!(loaded.ai_image_provider.as_deref(), Some("flux"));
         assert_eq!(loaded.ai_voice_provider.as_deref(), Some("elevenlabs"));
+    }
+
+    #[test]
+    fn local_speech_engines_round_trip() {
+        for engine in [
+            SpeechEngine::Kokoro,
+            SpeechEngine::Kitten,
+            SpeechEngine::Pocket,
+        ] {
+            let json = serde_json::to_string(&engine).unwrap();
+            let loaded: SpeechEngine = serde_json::from_str(&json).unwrap();
+            assert_eq!(loaded, engine);
+        }
     }
 
     #[test]

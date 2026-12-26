@@ -238,6 +238,7 @@ fn bundle(options: &Options) -> Result<PathBuf> {
     fs::create_dir_all(contents.join("Resources"))?;
     fs::copy(&binary, contents.join("MacOS").join(APP_NAME))
         .with_context(|| format!("copying {}", binary.display()))?;
+    copy_espeak_data(&root, options, &contents.join("MacOS"))?;
     write_icns(&contents.join("Resources").join(format!("{APP_NAME}.icns")))?;
     fs::write(contents.join("Info.plist"), info_plist(&options.version))?;
     fs::write(contents.join("PkgInfo"), "APPL????")?;
@@ -245,6 +246,80 @@ fn bundle(options: &Options) -> Result<PathBuf> {
     sign(&app, true)?;
     println!("Built {}", app.display());
     Ok(app)
+}
+
+/// Copies the eSpeak data directory next to the executable so Kitten TTS can
+/// phonemize on machines that don't have eSpeak installed.
+fn copy_espeak_data(root: &Path, options: &Options, macos: &Path) -> Result<()> {
+    let base = target_dir(root);
+    let build_dirs: Vec<PathBuf> = if options.targets.is_empty() {
+        vec![base.join("release/build")]
+    } else {
+        options
+            .targets
+            .iter()
+            .map(|target| base.join(target).join("release/build"))
+            .collect()
+    };
+    for build_dir in build_dirs {
+        let Ok(entries) = fs::read_dir(&build_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name != "espeak-rs-sys" && !name.starts_with("espeak-rs-sys-") {
+                continue;
+            }
+            if let Some(data) = find_espeak_data(&entry.path(), 4) {
+                let destination = macos.join("espeak-ng-data");
+                if destination.exists() {
+                    fs::remove_dir_all(&destination)?;
+                }
+                copy_dir(&data, &destination)?;
+                return Ok(());
+            }
+        }
+    }
+    eprintln!("warning: espeak-ng-data was not found; Kitten TTS will need system eSpeak");
+    Ok(())
+}
+
+fn find_espeak_data(directory: &Path, depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    let entries = fs::read_dir(directory).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        if path
+            .file_name()
+            .is_some_and(|name| name == "espeak-ng-data")
+        {
+            return Some(path);
+        }
+        if let Some(found) = find_espeak_data(&path, depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn copy_dir(source: &Path, destination: &Path) -> Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// Signs with `NUGGET_SIGN_IDENTITY` and the hardened runtime, or ad hoc.

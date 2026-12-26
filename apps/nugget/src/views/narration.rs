@@ -14,6 +14,7 @@ use nugget_doc::BlockKind;
 
 use crate::app::NuggetApp;
 use crate::components::{icon, pill, progress_bar};
+use crate::local_tts::LocalTts;
 use crate::narration::{PanelMode, ReadKind, ReadState, SPEEDS, Voice, format_bytes};
 use crate::routes::{CenterTab, Route};
 use crate::settings::{SpeechEngine, font_family};
@@ -1333,6 +1334,8 @@ pub fn read_aloud_settings(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> 
         ("engine-cloud", "Cloud", SpeechEngine::Cloud),
         ("engine-system", "System", SpeechEngine::System),
         ("engine-kokoro", "Kokoro (local)", SpeechEngine::Kokoro),
+        ("engine-kitten", "Kitten (local)", SpeechEngine::Kitten),
+        ("engine-pocket", "Pocket (local)", SpeechEngine::Pocket),
     ] {
         engines = engines.child(chip(
             id,
@@ -1354,12 +1357,25 @@ pub fn read_aloud_settings(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> 
         ));
     }
     let mut engine_card = card().child(label("Speech engine")).child(engines);
-    if engine == SpeechEngine::Kokoro {
-        engine_card = engine_card.child(hint(
-            "Runs offline after a one-time model download of about 330 MB. No API key needed.",
-        ));
-        if let Some(progress) = &app.kokoro_progress {
-            let total = crate::kokoro::total_bytes();
+    if let Some(local) = LocalTts::from_settings(engine) {
+        let hint_text = |text: String| {
+            div()
+                .text_size(px(11.5))
+                .line_height(px(16.))
+                .text_color(theme.text_muted)
+                .child(text)
+        };
+        let note = if local == LocalTts::Pocket {
+            "; speed follows the model's pace"
+        } else {
+            ""
+        };
+        engine_card = engine_card.child(hint_text(format!(
+            "Runs offline after a one-time model download of about {} MB{note}. No API key needed.",
+            (local.total_bytes() as f64 / 1_000_000.).round(),
+        )));
+        if let Some(progress) = app.local_downloads.get(&engine) {
+            let total = local.total_bytes();
             let received = progress
                 .load(std::sync::atomic::Ordering::Relaxed)
                 .min(total);
@@ -1369,7 +1385,8 @@ pub fn read_aloud_settings(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> 
                         .text_size(px(12.))
                         .text_color(theme.text_muted)
                         .child(format!(
-                            "Downloading Kokoro… {}% · {:.1} of {:.1} MB",
+                            "Downloading {}… {}% · {:.1} of {:.1} MB",
+                            local.title(),
                             received * 100 / total,
                             received as f64 / 1_000_000.,
                             total as f64 / 1_000_000.,
@@ -1380,59 +1397,56 @@ pub fn read_aloud_settings(app: &mut NuggetApp, cx: &mut Context<NuggetApp>) -> 
                     theme.hover_bg,
                     theme.accent,
                 ));
-        } else if !crate::kokoro::installed() {
+        } else if !local.installed() {
             engine_card = engine_card.child(div().flex().child(text_button(
-                "download-kokoro",
-                "Download Kokoro",
+                format!("download-{}", local.id()),
+                format!("Download {}", local.title()),
                 true,
                 theme,
-                |app, _, cx| app.install_kokoro(cx),
+                move |app, _, cx| app.install_local(engine, cx),
                 cx,
             )));
         } else {
-            let mut accents = div().flex().gap(px(4.));
-            for (id, name, british) in [
-                ("kokoro-us", "US English", false),
-                ("kokoro-uk", "British English", true),
-            ] {
-                accents = accents.child(chip(
-                    id,
-                    name,
-                    app.settings.kokoro_british == british,
-                    theme,
-                    move |app, cx| {
-                        app.settings.kokoro_british = british;
-                        app.settings.save();
-                        cx.notify();
-                    },
-                    cx,
-                ));
+            if local == LocalTts::Kokoro {
+                let mut accents = div().flex().gap(px(4.));
+                for (id, name, british) in [
+                    ("kokoro-us", "US English", false),
+                    ("kokoro-uk", "British English", true),
+                ] {
+                    accents = accents.child(chip(
+                        id,
+                        name,
+                        app.settings.kokoro_british == british,
+                        theme,
+                        move |app, cx| {
+                            app.settings.kokoro_british = british;
+                            app.settings.save();
+                            cx.notify();
+                        },
+                        cx,
+                    ));
+                }
+                engine_card = engine_card.child(accents);
             }
             let mut previews = div().flex().gap(px(4.));
-            for (id, gender) in [
-                ("preview-kokoro-female", VoiceGender::Female),
-                ("preview-kokoro-male", VoiceGender::Male),
-            ] {
-                let (_, _, name) = crate::kokoro::voice(app.settings.kokoro_british, gender);
+            for (key, gender) in [("female", VoiceGender::Female), ("male", VoiceGender::Male)] {
+                let name = local.voice(app.settings.kokoro_british, gender).name;
                 previews = previews.child(text_button(
-                    id,
+                    format!("preview-{}-{key}", local.id()),
                     format!("Preview {name}"),
                     false,
                     theme,
-                    move |app, _, cx| app.preview_kokoro(gender, cx),
+                    move |app, _, cx| app.preview_local(engine, gender, cx),
                     cx,
                 ));
             }
-            engine_card =
-                engine_card
-                    .child(accents)
-                    .child(if app.voice_list.previewing.is_some() {
-                        hint("Preparing preview…").into_any_element()
-                    } else {
-                        previews.into_any_element()
-                    });
+            engine_card = engine_card.child(if app.voice_list.previewing.is_some() {
+                hint("Preparing preview…").into_any_element()
+            } else {
+                previews.into_any_element()
+            });
         }
-        if let Some(error) = &app.kokoro_error {
+        if let Some(error) = app.local_errors.get(&engine) {
             engine_card = engine_card.child(
                 div()
                     .text_size(px(12.))

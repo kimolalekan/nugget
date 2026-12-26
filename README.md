@@ -92,16 +92,25 @@ accept or reject is recorded (without the text) in the project's
 
 ## Local Read Aloud
 
-In **Settings → Read aloud**, choose **Kokoro (local)** and click **Download Kokoro**.
-The one-time download is about 330 MB from the pinned
-[Apache-2.0 Kokoro-82M model](https://huggingface.co/hexgrad/Kokoro-82M).
-Model files stay in Nugget’s application data, outside the app bundle and books.
+In **Settings → Read aloud**, pick one of the local engines and click its
+**Download** button. Downloads show progress and stay in Nugget’s application
+data, outside the app bundle and books. No API key is needed; the book’s
+Female/Male narrator setting chooses the voice.
 
-Pick **US English** (Heart or Michael) or **British English** (Emma or George).
-The book’s Female/Male narrator setting chooses the voice within that accent.
-Both voices can be previewed in Settings. Playback uses local CPU inference,
-needs no API key, and skips expression tags. **System** and **Cloud** remain
-available as separate engine choices.
+- **Kokoro (local)** — about 330 MB, from the pinned Apache-2.0
+  [Kokoro-82M model](https://huggingface.co/hexgrad/Kokoro-82M). Pick **US English**
+  (Heart or Michael) or **British English** (Emma or George); both can be previewed.
+- **Kitten (local)** — about 82 MB, from the pinned Apache-2.0
+  [KittenTTS Mini 0.8 model](https://huggingface.co/KittenML/kitten-tts-mini-0.8).
+  Voices are Bella (female, warm) and Jasper (male, narrator).
+- **Pocket (local)** — about 237 MB, from the pinned
+  [Pocket TTS model](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning).
+  Voices are [Kyutai TTS voices](https://huggingface.co/kyutai/tts-voices) Fantine
+  (female, reading) and Alba (male, reading), both CC-BY-4.0. Its reading speed
+  follows the model’s natural pace.
+
+All three run local CPU inference, skip expression tags, and reuse cached
+clips. **System** and **Cloud** remain available as separate engine choices.
 
 ## Layout
 
